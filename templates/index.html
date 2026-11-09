@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0c10">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="TSun Controller — Free Fire Like API control panel: send likes, cron jobs, history, accounts and live logs.">
+<title>TSun Controller · Free Fire Likes</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ff7a1a' d='M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.8 4.5c2.1 0 3.6 1.1 4.2 2.4h2c.6-1.3 2.1-2.4 4.2-2.4 3.8 0 5.9 3.9 4.4 7.3C19.5 16.4 12 21 12 21z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+
+<!-- API key gate -->
+<div id="keygate" class="keygate" role="dialog" aria-modal="true" aria-labelledby="keygateTitle" hidden>
+  <form id="keygateForm" class="keygate-card" autocomplete="off">
+    <div class="keygate-logo" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.8 4.5c2.1 0 3.6 1.1 4.2 2.4h2c.6-1.3 2.1-2.4 4.2-2.4 3.8 0 5.9 3.9 4.4 7.3C19.5 16.4 12 21 12 21z"/></svg>
+    </div>
+    <p class="eyebrow">TSun workspace</p>
+    <h2 id="keygateTitle">Unlock your console</h2>
+    <p class="muted">Enter the API key to open the controller.</p>
+    <label class="label" for="keygateInput">API key</label>
+    <div class="input-wrap">
+      <input id="keygateInput" type="password" placeholder="Enter your API key" autocomplete="off" aria-describedby="keygateError">
+      <button type="submit" class="ghost-btn">Unlock</button>
+    </div>
+    <p id="keygateError" class="hint error" role="alert" hidden>Wrong key — try again.</p>
+  </form>
+</div>
+
+<div id="appShell" class="app-shell">
+<a class="skip-link" href="#main">Skip to content</a>
+<aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.8 4.5c2.1 0 3.6 1.1 4.2 2.4h2c.6-1.3 2.1-2.4 4.2-2.4 3.8 0 5.9 3.9 4.4 7.3C19.5 16.4 12 21 12 21z"/></svg>
+    </span>
+    <span class="brand-name">TSun<span class="brand-caption">CONTROLLER</span></span>
+    <button type="button" class="icon-btn menu-close" id="menuClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+  </div>
+  <p class="nav-label">WORKSPACE</p>
+<nav class="tabs" id="tabs" aria-label="Sections">
+  <a class="tab" data-view="dashboard" href="#/dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Overview</span></a>
+  <a class="tab" data-view="send" href="#/send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-7-7-4 18-7ZM10 14 21 3"/></svg><span>Send likes</span></a>
+  <a class="tab" data-view="jobs" href="#/jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Cron jobs</span><em class="tab-badge" id="jobsBadge" hidden></em></a>
+  <a class="tab" data-view="history" href="#/history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg><span>History</span></a>
+  <a class="tab" data-view="accounts" href="#/accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5M17 5a3.5 3.5 0 0 1 0 7M17 15c2.3.5 4 2.2 4.5 5"/></svg><span>Accounts</span></a>
+  <a class="tab" data-view="logs" href="#/logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 6 7-6 7M12 19h8"/></svg><span>Live logs</span></a>
+  <a class="tab" data-view="settings" href="#/settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></a>
+</nav>
+  <div class="sidebar-foot"><span class="sidebar-mark">TSun Studio</span><span class="ver" id="appVersion">v3</span><p>Your Free Fire operations console.</p></div>
+</aside>
+<button type="button" id="navBackdrop" class="nav-backdrop" aria-label="Close navigation" hidden></button>
+<header class="topbar">
+  <div class="header-location">
+    <button type="button" class="icon-btn menu-toggle" id="menuToggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <span class="header-workspace">Workspace<span aria-hidden="true">/</span></span><span id="pageTitle">Overview</span>
+  </div>
+  <div class="header-actions">
+    <span id="lastUpdated" class="last-updated">Not yet updated</span>
+    <span class="pill" id="statusPill"><span class="dot" aria-hidden="true"></span><span id="statusPillText">connecting…</span></span>
+    <button type="button" class="btn small" id="refreshView" aria-label="Refresh current view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg><span>Refresh</span></button>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <div id="viewNotice" class="view-notice" role="status" hidden><span id="viewNoticeText"></span><button type="button" id="retryView" class="btn small">Try again</button></div>
+
+  <!-- ============================== DASHBOARD ============================== -->
+  <section class="view" id="view-dashboard">
+    <div class="view-head overview-head">
+      <div><p class="eyebrow">WORKSPACE / OVERVIEW</p><h1>Overview</h1><p class="lede">A clear view of your likes, activity and infrastructure.</p></div>
+      <a href="#/send" class="btn primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-7-7-4 18-7ZM10 14 21 3"/></svg>Send likes</a>
+    </div>
+    <div class="stat-grid" id="statGrid">
+      <div class="stat-card">
+        <p class="stat-label">Likes today <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg></p>
+        <p class="stat-value accent" id="statLikesToday">—</p>
+        <p class="stat-sub" id="statRunsToday">— runs</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Likes all time <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></p>
+        <p class="stat-value" id="statLikesTotal">—</p>
+        <p class="stat-sub" id="statTotalRuns">— runs</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Jobs active <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></p>
+        <p class="stat-value" id="statJobsActive">—</p>
+        <p class="stat-sub" id="statJobRuns">— runs done</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Tokens ready <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg></p>
+        <p class="stat-value" id="statTokens">—</p>
+        <p class="stat-sub" id="statAccounts">— accounts</p>
+      </div>
+    </div>
+
+    <div class="grid-2 analytics-grid">
+      <div class="card chart-card">
+        <div class="card-head">
+          <div><h2>Likes activity</h2><p class="card-description">Your delivery volume over the last 7 days</p></div>
+          <span class="muted small" id="chartTotal"></span>
+        </div>
+        <div class="barchart" id="barChart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Per server</h2></div>
+        <div class="table-wrap">
+          <table class="table" id="serverTable">
+            <thead><tr><th>Server</th><th>Runs</th><th>OK</th><th>Likes</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="empty hidden" id="serverEmpty">No history yet — send some likes first.</p>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Recent activity</h2>
+          <button class="link-btn" id="dashAllHistory">View all</button>
+        </div>
+        <ul class="feed" id="recentFeed"></ul>
+        <p class="empty" id="recentEmpty">Nothing yet. Send likes or create a job.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Top players</h2></div>
+        <ul class="feed" id="topPlayers"></ul>
+        <p class="empty" id="topEmpty">No data yet.</p>
+      </div>
+    </div>
+
+    <div class="grid-2 operations-grid">
+      <div class="card">
+        <div class="card-head"><h2>System health</h2><a class="link-btn" href="#/accounts">Token details <span aria-hidden="true">→</span></a></div>
+        <div class="sysbar" id="sysbar">
+          <span id="sysUptime">uptime —</span>
+          <span id="sysWorker">worker —</span>
+          <span id="sysScheduler">scheduler —</span>
+          <span id="sysCache">cache —</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Quick actions</h2><span class="muted small">Workspace controls</span></div>
+        <div class="btn-grid">
+          <button class="btn" id="qaRefreshTokens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 3M4 16l2 3a7 7 0 0 0 12-2"/></svg>Refresh tokens</button>
+          <button class="btn" id="qaForceRefresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 9-13h-7l1-7Z"/></svg>Force full refresh</button>
+          <button class="btn" id="qaClearCache"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>Clear like cache</button>
+          <button class="btn" id="qaNewJob"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New cron job</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================ SEND ================================= -->
+  <section class="view" id="view-send" hidden>
+    <section class="hero">
+      <p class="eyebrow">Free Fire · OB55</p>
+      <h1>Send likes to any player</h1>
+      <p class="lede">Enter the UID, pick the server and tap send. Results usually arrive within a minute.</p>
+    </section>
+
+    <form id="likeForm" class="card" novalidate>
+      <div class="field">
+        <label class="label" for="uid">Player UID</label>
+        <div class="input-wrap" id="uidWrap">
+          <input id="uid" name="uid" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
+                 enterkeyhint="go" maxlength="15" placeholder="e.g. 1234567890" aria-describedby="uidHint" required>
+          <button type="button" id="pasteBtn" class="ghost-btn" hidden>Paste</button>
+        </div>
+        <p class="hint" id="uidHint">Find it on the player's profile card.</p>
+      </div>
+
+      <fieldset class="field">
+        <legend>Server</legend>
+        <div class="servers" id="serverChips">
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="PK"><span class="chip-body"><span class="chip-code">PK</span><span class="chip-name">Pakistan</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="IND"><span class="chip-body"><span class="chip-code">IND</span><span class="chip-name">India</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="BD"><span class="chip-body"><span class="chip-code">BD</span><span class="chip-name">Bangladesh</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="BR"><span class="chip-body"><span class="chip-code">BR</span><span class="chip-name">Brazil</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="US"><span class="chip-body"><span class="chip-code">US</span><span class="chip-name">USA</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="NA"><span class="chip-body"><span class="chip-code">NA</span><span class="chip-name">N. America</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="SAC"><span class="chip-body"><span class="chip-code">SAC</span><span class="chip-name">S. America</span></span></label>
+          <label class="chip"><input class="sr-only" type="radio" name="server" value="RU"><span class="chip-body"><span class="chip-code">RU</span><span class="chip-name">Russia</span></span></label>
+        </div>
+      </fieldset>
+
+      <button type="submit" id="sendBtn" class="primary-btn">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.8 4.5c2.1 0 3.6 1.1 4.2 2.4h2c.6-1.3 2.1-2.4 4.2-2.4 3.8 0 5.9 3.9 4.4 7.3C19.5 16.4 12 21 12 21z"/></svg>
+        <span>Send Likes</span>
+      </button>
+    </form>
+
+    <section id="output" aria-live="polite"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Recent sends</h2>
+        <button class="link-btn" id="sendViewAll">View all</button>
+      </div>
+      <ul class="feed" id="sendRecent"></ul>
+      <p class="empty" id="sendRecentEmpty">No sends recorded yet.</p>
+    </section>
+  </section>
+
+  <!-- ================================ JOBS ================================ -->
+  <section class="view" id="view-jobs" hidden>
+    <div class="view-head">
+      <div>
+        <h1>Cron jobs</h1>
+        <p class="lede">Schedule automatic like sends — repeat every few minutes or daily at a fixed time.</p>
+      </div>
+      <button class="btn primary" id="jobFormToggle" aria-expanded="false" aria-controls="jobForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New job</button>
+    </div>
+
+    <form id="jobForm" class="card" hidden>
+      <input type="hidden" id="jobEditId">
+      <p id="jobFormError" class="form-error" role="alert" hidden></p>
+      <div class="form-grid">
+        <div class="field">
+          <label class="label" for="jobName">Name</label>
+          <div class="input-wrap small"><input id="jobName" type="text" maxlength="60" placeholder="e.g. Daily boost for main"></div>
+        </div>
+        <div class="field">
+          <label class="label" for="jobUid">Player UID</label>
+          <div class="input-wrap small" id="jobUidWrap"><input id="jobUid" type="text" inputmode="numeric" maxlength="15" placeholder="1234567890" aria-describedby="jobFormError"></div>
+        </div>
+        <div class="field">
+          <label class="label" for="jobServer">Server</label>
+          <select id="jobServer" class="select">
+            <option value="PK">PK — Pakistan</option><option value="IND">IND — India</option>
+            <option value="BD">BD — Bangladesh</option><option value="BR">BR — Brazil</option>
+            <option value="US">US — USA</option><option value="SAC">SAC — S. America</option>
+            <option value="NA">NA — N. America</option><option value="RU">RU — Russia</option>
+          </select>
+        </div>
+        <div class="field">
+          <span class="label">Schedule</span>
+          <div class="seg" id="jobKindSeg" role="group" aria-label="Schedule type">
+            <button type="button" class="seg-btn active" data-kind="interval">Every</button>
+            <button type="button" class="seg-btn" data-kind="daily">Daily at</button>
+          </div>
+        </div>
+        <div class="field" id="jobIntervalField">
+          <label class="label" for="jobInterval">Interval</label>
+          <div class="input-wrap small inline">
+            <input id="jobInterval" type="number" min="1" max="4320" value="60" aria-describedby="jobFormError">
+            <select id="jobIntervalUnit" class="select flat" aria-label="Interval unit">
+              <option value="1">minutes</option>
+              <option value="60">hours</option>
+              <option value="1440">days</option>
+            </select>
+          </div>
+          <p class="hint">Runs every N minutes (min 1, max 3 days).</p>
+        </div>
+        <div class="field" id="jobDailyField" hidden>
+          <label class="label" for="jobDaily">Time (server local)</label>
+          <div class="input-wrap small"><input id="jobDaily" type="time" value="09:00"></div>
+          <p class="hint">Runs once a day at this time.</p>
+        </div>
+        <div class="field">
+          <label class="label" for="jobMaxRuns">Max runs</label>
+          <div class="input-wrap small"><input id="jobMaxRuns" type="number" min="0" max="10000" value="0" placeholder="0"></div>
+          <p class="hint">0 = run forever. Job auto-disables at the limit.</p>
+        </div>
+        <div class="field">
+          <label class="label" for="jobNote">Note <span class="muted">(optional)</span></label>
+          <div class="input-wrap small"><input id="jobNote" type="text" maxlength="200" placeholder="Anything worth remembering"></div>
+        </div>
+      </div>
+      <label class="check field">
+        <input type="checkbox" id="jobEnabled" checked>
+        <span>Enabled — schedule runs as soon as it's created</span>
+      </label>
+      <div class="btn-row">
+        <button type="submit" class="btn primary" id="jobSubmit">Create job</button>
+        <button type="button" class="btn" id="jobCancel">Cancel</button>
+      </div>
+    </form>
+
+    <div id="jobList" class="job-list"></div>
+    <p class="empty" id="jobsEmpty">No cron jobs yet. Create one to automate likes.</p>
+  </section>
+
+  <!-- =============================== HISTORY =============================== -->
+  <section class="view" id="view-history" hidden>
+    <div class="view-head">
+      <div>
+        <h1>History</h1>
+        <p class="lede">Every like run — manual and scheduled — with full results.</p>
+      </div>
+      <div class="head-actions">
+        <a class="btn" id="exportBtn" download>Export all history</a>
+        <button class="btn danger" id="wipeHistory">Clear all</button>
+      </div>
+    </div>
+
+    <div class="card filters">
+      <div class="input-wrap small grow"><input id="histSearch" type="search" placeholder="Search UID or player…" aria-label="Search history by UID or player"></div>
+      <select id="histServer" class="select" aria-label="Filter history by server">
+        <option value="">All servers</option>
+        <option>PK</option><option>IND</option><option>BD</option><option>BR</option>
+        <option>US</option><option>SAC</option><option>NA</option><option>RU</option>
+      </select>
+      <select id="histSource" class="select" aria-label="Filter history by source">
+        <option value="">All sources</option>
+        <option value="manual">Manual</option>
+        <option value="job">Cron job</option>
+      </select>
+      <select id="histDays" class="select" aria-label="Filter history by date range">
+        <option value="0">All time</option>
+        <option value="1">Last 24h</option>
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table class="table" id="historyTable">
+          <thead><tr>
+            <th>Time</th><th>Player</th><th>Server</th><th>Likes</th><th>Before → After</th><th>Source</th><th class="th-actions"><span class="sr-only">Actions</span></th>
+          </tr></thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="historyEmpty">No records found.</p>
+      <div class="pager" id="historyPager">
+        <button class="btn small" id="histPrev">‹ Prev</button>
+        <span class="muted" id="histPageInfo">—</span>
+        <button class="btn small" id="histNext">Next ›</button>
+        <select id="histPageSize" class="select" aria-label="History records per page">
+          <option>10</option><option selected>25</option><option>50</option><option>100</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============================== ACCOUNTS ============================== -->
+  <section class="view" id="view-accounts" hidden>
+    <div class="view-head">
+      <div>
+        <h1>Accounts &amp; tokens</h1>
+        <p class="lede">Sender accounts per server group and JWT token health.</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn" id="accRefresh">Refresh tokens</button>
+        <button class="btn" id="accForce">Force refresh</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Token health</h2><span class="muted small" id="tokenSummary">—</span></div>
+      <div class="meter" id="tokenMeter"></div>
+      <div class="meter-legend" id="tokenLegend"></div>
+    </div>
+
+    <div id="accountGrid" class="account-grid"></div>
+  </section>
+
+  <!-- ================================= LOGS ================================ -->
+  <section class="view" id="view-logs" hidden>
+    <div class="view-head">
+      <div>
+        <h1>Live logs</h1>
+        <p class="lede">What the engine is doing right now — likes, tokens, jobs.</p>
+      </div>
+      <div class="head-actions">
+        <select id="logLevel" class="select" aria-label="Filter logs by level">
+          <option value="">All levels</option>
+          <option value="ok">OK</option><option value="info">Info</option>
+          <option value="warn">Warning</option><option value="error">Error</option>
+        </select>
+        <button class="btn" id="logAuto" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>Pause</button>
+        <button class="btn" id="logClear">Clear view</button>
+      </div>
+    </div>
+    <div class="card logs-card">
+      <ul class="loglist" id="logList"></ul>
+      <p class="empty" id="logsEmpty">No log events yet.</p>
+    </div>
+  </section>
+
+  <!-- =============================== SETTINGS ============================== -->
+  <section class="view" id="view-settings" hidden>
+    <div class="view-head">
+      <div>
+        <h1>Settings</h1>
+        <p class="lede">API access, limits and danger-zone controls.</p>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2>API access</h2></div>
+        <div class="kv"><span>API key</span>
+          <span class="kv-val">
+            <code id="apiKeyDisplay">••••••••</code>
+            <button class="icon-btn" id="keyReveal" title="Show / hide API key" aria-label="Show or hide API key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button class="icon-btn" id="keyCopy" title="Copy API key" aria-label="Copy API key"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button>
+          </span>
+        </div>
+        <div class="kv"><span>Daily limit / IP</span><span class="kv-val"><code id="dailyLimit">—</code></span></div>
+        <div class="kv"><span>Base URL</span><span class="kv-val"><code id="baseUrl">—</code></span></div>
+        <div class="card-sub"><h3>Example call</h3>
+          <span class="code" id="exampleUrl">—</span>
+          <button class="btn" id="copyExample">Copy example URL</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Danger zone</h2></div>
+        <p class="muted small">These act immediately on the running server.</p>
+        <div class="btn-grid">
+          <button class="btn warn" id="dzClearCache">Clear like cache</button>
+          <button class="btn warn" id="dzResetQuotas">Reset IP quotas</button>
+          <button class="btn danger" id="dzWipeHistory">Wipe history</button>
+        </div>
+        <div class="card-sub">
+          <h3>What these do</h3>
+          <ul class="plain-list">
+            <li><b>Clear like cache</b> — forgets which accounts already liked which player, so they can like again.</li>
+            <li><b>Reset IP quotas</b> — zeroes the per-IP daily request counters.</li>
+            <li><b>Wipe history</b> — permanently deletes every history record (jobs are kept).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>About</h2></div>
+      <div class="kv"><span>App</span><span class="kv-val">TSun Controller <code id="aboutVersion">v3</code></span></div>
+      <div class="kv"><span>Engine</span><span class="kv-val">Free Fire Like API · OB55</span></div>
+      <div class="kv"><span>Developer</span><span class="kv-val">TSun Studio</span></div>
+      <div class="kv"><span>Scheduler</span><span class="kv-val" id="aboutScheduler">—</span></div>
+    </div>
+  </section>
+
+</main>
+
+<footer><span>TSun Controller <span aria-hidden="true">/</span> Free Fire Like API</span><span>Built by TSun Studio · OB55</span></footer>
+</div>
+
+<div class="modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody" hidden>
+  <div class="modal-card">
+    <h3 id="confirmTitle">Are you sure?</h3>
+    <p class="muted" id="confirmBody"></p>
+    <div class="btn-row">
+      <button class="btn danger" id="confirmYes">Confirm</button>
+      <button class="btn" id="confirmNo">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+window.TSUN = { apiKey: {{ api_key|tojson }}, baseUrl: {{ base_url|tojson }} };
+</script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

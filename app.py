@@ -1,0 +1,1077 @@
+from flask import Flask, request, jsonify, send_from_directory, render_template, Blueprint
+from functools import wraps
+import asyncio
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+from google.protobuf.json_format import MessageToJson
+import binascii
+import aiohttp
+import requests
+import json
+import csv
+import io
+import like_pb2
+import like_count_pb2
+import uid_generator_pb2
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import random
+import os
+import re
+import threading
+import urllib.parse
+import jwt
+import urllib3
+from dotenv import load_dotenv
+
+import store
+import jobs as job_engine
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+load_dotenv()
+API_KEY = os.getenv("API_KEY", "1234")
+
+APP_VERSION = "3.0.0"
+VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
+SERVER_GROUPS = [
+    {"file": "account_pk.txt", "servers": ["PK", "BD", "RU"], "label": "PK / BD / RU"},
+    {"file": "account_ind.txt", "servers": ["IND"], "label": "IND"},
+    {"file": "account_br.txt", "servers": ["BR", "US", "SAC", "NA"], "label": "BR / US / SAC / NA"},
+    {"file": "account_bd.txt", "servers": ["BD"], "label": "BD"},
+]
+START_TIME = time.time()
+
+def log_event(msg, level="info"):
+    store.record_event(msg, level, src="app")
+    print(f"📝 {msg}")
+
+TOKEN_FILE = "temp_tokens.json"
+TOKEN_API_URL = "https://jwt.tsunstudio.me/v1/auth/saeed"
+TOKEN_REFRESH_INTERVAL = 6 * 60 * 60
+TOKEN_RETRY_INTERVAL = 15 * 60
+TOKEN_REFRESH_MARGIN = 30 * 60
+TOKEN_FETCH_WORKERS = max(1, int(os.getenv("TOKEN_FETCH_WORKERS", "4")))
+TOKEN_FETCH_DELAY = float(os.getenv("TOKEN_FETCH_DELAY", "0.05"))
+
+TOKENS = {}
+TOKEN_RETRY_UIDS = set()
+TOKEN_LOCK = threading.RLock()
+_TOKENS_LOADED = False
+_WORKER_STARTED = False
+_WORKER_LOCK = threading.Lock()
+_INITIAL_REFRESH_DONE = threading.Event()
+
+app = Flask(__name__)
+
+_BOOTSTRAPPED = False
+_BOOTSTRAP_LOCK = threading.Lock()
+
+
+@app.before_request
+def _bootstrap_once():
+    """Start background workers (tokens + scheduler) on first request."""
+    global _BOOTSTRAPPED
+    if _BOOTSTRAPPED:
+        return
+    with _BOOTSTRAP_LOCK:
+        if _BOOTSTRAPPED:
+            return
+        store.init()
+        _BOOTSTRAPPED = True
+    start_token_worker()
+    job_engine.start_scheduler()
+
+
+@app.route("/", methods=["GET"])
+def home():
+    base_url = request.host_url.rstrip('/')
+    if request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html":
+        return render_template("index.html", api_key=API_KEY, base_url=base_url)
+    return jsonify({
+        "status": "Online",
+        "developer": "TSun Studio",
+        "message": "Free Fire Like API (OB55)",
+        "instructions": {
+            "required_parameters": {
+                "uid": "Player Target UID (e.g. 123456789)",
+                "server_name": "PK, IND, BR, US, SAC, NA, RU, BD",
+                "key": API_KEY
+            },
+            "example_url": f"{base_url}/like?uid=123456789&server_name=PK&key={API_KEY}"
+        }
+    })
+
+KEY_LIMIT = 999
+tracker = defaultdict(lambda: [0, time.time()])  
+
+liked_cache = defaultdict(set)
+
+def get_today_midnight_timestamp():
+    now = datetime.now()
+    midnight = datetime(now.year, now.month, now.day)
+    return midnight.timestamp()
+
+def load_accounts(server_name):
+    """Load UID:Password from server-specific file"""
+    try:
+        if server_name == "IND":
+            filename = "account_ind.txt"
+        elif server_name in {"BR", "US", "SAC", "NA"}:
+            filename = "account_br.txt"
+        else:  # PK and others
+            filename = "account_pk.txt"
+        
+        if not os.path.exists(filename):
+            print(f"⚠️ {filename} not found, trying account_ind.txt")
+            filename = "account_ind.txt"
+            if not os.path.exists(filename):
+                print(f"❌ No account file found")
+                return []
+        
+        accounts = []
+        print(f"📂 Loading from: {filename} for server {server_name}")
+        
+        with open(filename, "r") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                
+                if ':' in line:
+                    parts = line.split(':', 1)
+                    uid = parts[0].strip()
+                    password = parts[1].strip()
+                    
+                    if uid and password:
+                        accounts.append({
+                            "uid": uid,
+                            "password": password
+                        })
+        
+        print(f"✅ Total {len(accounts)} accounts loaded for {server_name}")
+        return accounts
+        
+    except Exception as e:
+        print(f"❌ Error: {e}")
+        return []
+
+def load_all_accounts():
+    """Load every UID:password from all account files, deduped by UID"""
+    accounts = {}
+    for filename in ("account_pk.txt", "account_ind.txt", "account_br.txt", "account_bd.txt"):
+        if not os.path.exists(filename):
+            continue
+        try:
+            with open(filename, "r") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or ":" not in line:
+                        continue
+                    uid, password = line.split(":", 1)
+                    uid = uid.strip()
+                    password = password.strip()
+                    if uid and password:
+                        accounts.setdefault(uid, {"uid": uid, "password": password})
+        except Exception as e:
+            print(f"❌ Could not read {filename}: {e}")
+    return list(accounts.values())
+
+def _token_expiry(token):
+    try:
+        payload = jwt.decode(token, options={"verify_signature": False})
+        return int(payload["exp"])
+    except Exception:
+        return int(time.time()) + 24 * 60 * 60
+
+def load_tokens():
+    global _TOKENS_LOADED
+    with TOKEN_LOCK:
+        if _TOKENS_LOADED:
+            return
+        _TOKENS_LOADED = True
+        if not os.path.exists(TOKEN_FILE):
+            return
+        try:
+            with open(TOKEN_FILE, "r") as f:
+                data = json.load(f)
+        except Exception as e:
+            print(f"⚠️ Could not read {TOKEN_FILE}: {e}")
+            return
+        if not isinstance(data, dict):
+            return
+        now = int(time.time())
+        for uid, entry in data.items():
+            if not isinstance(entry, dict):
+                continue
+            token = entry.get("token")
+            expires_at = int(entry.get("expires_at") or 0)
+            if token and expires_at > now:
+                TOKENS[str(uid)] = {"token": token, "expires_at": expires_at}
+        print(f"📂 Loaded {len(TOKENS)} tokens from {TOKEN_FILE}")
+
+def save_tokens():
+    with TOKEN_LOCK:
+        data = {uid: dict(entry) for uid, entry in TOKENS.items()}
+    try:
+        with open(TOKEN_FILE + ".tmp", "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(TOKEN_FILE + ".tmp", TOKEN_FILE)
+    except Exception as e:
+        print(f"⚠️ Could not save {TOKEN_FILE}: {e}")
+
+def fetch_token(uid, password):
+    """Fetch one JWT from the token API. Returns (token, error)."""
+    url = f"{TOKEN_API_URL}?uid={urllib.parse.quote(str(uid))}&password={urllib.parse.quote(password)}"
+    try:
+        response = requests.get(url, timeout=20)
+    except requests.RequestException:
+        return None, "network"
+
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+
+    if isinstance(data, dict):
+        token = data.get("jwt_token") or data.get("token")
+        if token:
+            return token, None
+        error = str(data.get("error", "")).lower()
+    else:
+        error = ""
+
+    if response.status_code == 429 or any(
+        marker in error
+        for marker in ("rate limit", "ratelimit", "rate-limit", "too many", "throttl", "quota", "limit reached")
+    ):
+        return None, "rate_limit"
+    if "invalid" in error or "incorrect" in error or "wrong password" in error:
+        return None, "invalid_credentials"
+    if response.status_code != 200:
+        return None, f"http_{response.status_code}"
+    if data is None:
+        return None, "bad_json"
+    return None, "no_token"
+
+def _store_token(uid, token):
+    with TOKEN_LOCK:
+        TOKENS[str(uid)] = {"token": token, "expires_at": _token_expiry(token)}
+        TOKEN_RETRY_UIDS.discard(str(uid))
+
+def get_token(uid):
+    with TOKEN_LOCK:
+        entry = TOKENS.get(str(uid))
+    if not entry:
+        return None
+    if entry["expires_at"] <= int(time.time()) + 60:
+        return None
+    return entry["token"]
+
+def get_any_token():
+    now = int(time.time())
+    with TOKEN_LOCK:
+        for entry in TOKENS.values():
+            if entry["expires_at"] > now + 60:
+                return entry["token"]
+    return None
+
+def _fetch_batch(accounts, label=""):
+    """Fetch tokens for a list of accounts using a small worker pool"""
+    updated = 0
+    invalid = 0
+    retryable = []
+    done = 0
+
+    with ThreadPoolExecutor(max_workers=TOKEN_FETCH_WORKERS) as pool:
+        futures = []
+        for index, account in enumerate(accounts, 1):
+            future = pool.submit(fetch_token, str(account["uid"]), account["password"])
+            futures.append((future, index, account))
+            time.sleep(TOKEN_FETCH_DELAY)
+
+        for future, index, account in futures:
+            uid = str(account["uid"])
+            try:
+                token, error = future.result()
+            except Exception:
+                token, error = None, "network"
+            done += 1
+            if token:
+                _store_token(uid, token)
+                updated += 1
+                print(f"✅ [{label}{index}/{len(accounts)}] Token OK: {uid}")
+            elif error == "invalid_credentials":
+                invalid += 1
+                print(f"❌ [{label}{index}/{len(accounts)}] Invalid credentials: {uid}")
+            else:
+                retryable.append(account)
+                print(f"⚠️ [{label}{index}/{len(accounts)}] {error}: {uid}")
+            if done % 10 == 0:
+                save_tokens()
+
+    save_tokens()
+    return updated, invalid, retryable
+
+def refresh_tokens(force=False):
+    """Prefetch/refresh JWTs for all accounts, retrying failed ones"""
+    load_tokens()
+    accounts = load_all_accounts()
+    if not accounts:
+        print("❌ No accounts found for token refresh")
+        return
+
+    now = int(time.time())
+    pending = []
+    for account in accounts:
+        with TOKEN_LOCK:
+            cached = TOKENS.get(str(account["uid"]))
+        if not force and cached and cached["expires_at"] - now > TOKEN_REFRESH_MARGIN:
+            continue
+        pending.append(account)
+
+    if not pending:
+        print(f"🔑 Token cache up to date ({len(accounts)} accounts)")
+        return
+
+    print(f"🔑 Refreshing tokens for {len(pending)}/{len(accounts)} accounts ({TOKEN_FETCH_WORKERS} workers)")
+    updated, invalid, retryable = _fetch_batch(pending)
+
+    for round_no, delay in enumerate((5, 15, 30), 1):
+        if not retryable:
+            break
+        batch, retryable = retryable, []
+        print(f"🔁 Retry {round_no}: {len(batch)} failed token(s), waiting {delay}s")
+        time.sleep(delay)
+        batch_updated, batch_invalid, retryable = _fetch_batch(batch, f"retry{round_no}.")
+        updated += batch_updated
+        invalid += batch_invalid
+
+    with TOKEN_LOCK:
+        TOKEN_RETRY_UIDS.update(str(account["uid"]) for account in retryable)
+
+    print(f"🎯 Token refresh done: {updated} updated, {invalid} invalid, {len(retryable)} pending retry")
+
+def retry_pending_tokens():
+    """Retry accounts whose token fetch failed for non-credential reasons"""
+    with TOKEN_LOCK:
+        uids = set(TOKEN_RETRY_UIDS)
+    if not uids:
+        return
+
+    accounts = {str(account["uid"]): account for account in load_all_accounts()}
+    pending = [accounts[uid] for uid in uids if uid in accounts]
+    if not pending:
+        with TOKEN_LOCK:
+            TOKEN_RETRY_UIDS.clear()
+        return
+
+    print(f"🔁 Retrying {len(pending)} pending token(s)")
+    _updated, _invalid, retryable = _fetch_batch(pending, "pending.")
+    with TOKEN_LOCK:
+        TOKEN_RETRY_UIDS.clear()
+        TOKEN_RETRY_UIDS.update(str(account["uid"]) for account in retryable)
+
+def _tokens_need_refresh():
+    now = int(time.time())
+    with TOKEN_LOCK:
+        if not TOKENS:
+            return True
+        return any(
+            entry["expires_at"] - now <= TOKEN_REFRESH_MARGIN
+            for entry in TOKENS.values()
+        )
+
+def _token_worker():
+    load_tokens()
+    try:
+        refresh_tokens(force=False)
+    except Exception as e:
+        print(f"❌ Initial token refresh failed: {e}")
+    finally:
+        _INITIAL_REFRESH_DONE.set()
+
+    last_full_refresh = time.time()
+    while True:
+        time.sleep(TOKEN_RETRY_INTERVAL)
+        try:
+            retry_pending_tokens()
+            if _tokens_need_refresh():
+                refresh_tokens(force=False)
+            if time.time() - last_full_refresh >= TOKEN_REFRESH_INTERVAL:
+                refresh_tokens(force=True)
+                last_full_refresh = time.time()
+        except Exception as e:
+            print(f"❌ Token worker error: {e}")
+
+def start_token_worker():
+    global _WORKER_STARTED
+    with _WORKER_LOCK:
+        if _WORKER_STARTED:
+            return
+        _WORKER_STARTED = True
+    threading.Thread(target=_token_worker, daemon=True).start()
+
+def encrypt_message(plaintext):
+    key = b'Yg&tc%DEuh6%Zc^8'
+    iv = b'6oyZDr22E3ychjM%'
+    cipher = AES.new(key, AES.MODE_CBC, iv)
+    padded_message = pad(plaintext, AES.block_size)
+    return binascii.hexlify(cipher.encrypt(padded_message)).decode('utf-8')
+
+def create_protobuf_message(user_id, region):
+    message = like_pb2.like()
+    message.uid = int(user_id)
+    message.region = region
+    return message.SerializeToString()
+
+async def send_like(session, encrypted_uid, token, url):
+    """Send like with proper timeout (OB55)"""
+    try:
+        edata = bytes.fromhex(encrypted_uid)
+        headers = {
+            'User-Agent': "Dalvik/2.1.0 (Linux; U; Android 9; ASUS_Z01QD Build/PI)",
+            'Authorization': f"Bearer {token}",
+            'Content-Type': "application/x-www-form-urlencoded",
+            'X-GA': "v1 1",
+            'ReleaseVersion': "OB55"
+        }
+        
+        async with session.post(url, data=edata, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as response:
+            return response.status
+    except:
+        return 500
+
+async def process_account(session, target_uid, encrypted_uid, account, url, semaphore, server_name):
+    """Process single account safely without jamming"""
+    async with semaphore:
+        token = get_token(account['uid'])
+        if not token:
+            print(f"❌ [No Token] UID: {account['uid']}")
+            return 401, account['uid']
+        
+        await asyncio.sleep(random.uniform(0.05, 0.12))
+        
+        status = await send_like(session, encrypted_uid, token, url)
+        
+        if status == 200:
+            liked_cache[target_uid].add(account['uid'])
+            print(f"💚 [Liked Success] By: {account['uid']}")
+            return 200, account['uid']
+        else:
+            print(f"⚠️ [Garena Error {status}] UID: {account['uid']}")
+            return status, account['uid']
+
+async def send_all_likes(target_uid, server_name, url):
+    """Send likes from all accounts using connection pool"""
+    region = server_name
+    protobuf_message = create_protobuf_message(target_uid, region)
+    encrypted_uid = encrypt_message(protobuf_message)
+    
+    accounts = load_accounts(server_name)
+    if not accounts: 
+        return {'success': 0, 'failed': 0, 'total': 0, 'already_liked': 0}
+    
+    already_liked = liked_cache.get(target_uid, set())
+    fresh_accounts = [acc for acc in accounts if acc['uid'] not in already_liked]
+    
+    print(f"📊 Total accounts: {len(accounts)}")
+    print(f"✅ Fresh accounts: {len(fresh_accounts)}")
+    print(f"⏭️  Already liked: {len(already_liked)}")
+    
+    if not fresh_accounts:
+        return {
+            'success': 0, 
+            'failed': 0, 
+            'total': len(accounts),
+            'already_liked': len(already_liked),
+            'fresh_used': 0
+        }
+    
+    semaphore = asyncio.Semaphore(10)
+    
+    connector = aiohttp.TCPConnector(limit=60, ssl=False)
+    async with aiohttp.ClientSession(connector=connector) as session:
+        tasks = []
+        for acc in fresh_accounts[:2000]:
+            tasks.append(process_account(session, target_uid, encrypted_uid, acc, url, semaphore, server_name))
+        
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    
+    successful = 0
+    failed = 0
+    for r in results:
+        if isinstance(r, tuple):
+            status, uid = r
+            if status == 200:
+                successful += 1
+            else:
+                failed += 1
+    
+    print(f"🎯 Final Result -> Success: {successful} | Failed: {failed}")
+    return {
+        'success': successful,
+        'failed': failed,
+        'total': len(accounts),
+        'already_liked': len(already_liked),
+        'fresh_used': len(fresh_accounts[:2000])
+    }
+
+def enc(uid):
+    message = uid_generator_pb2.uid_generator()
+    message.krishna_ = int(uid)
+    message.teamXdarks = 1
+    return encrypt_message(message.SerializeToString())
+
+def decode_protobuf(binary):
+    try:
+        items = like_count_pb2.Info()
+        items.ParseFromString(binary)
+        return items
+    except:
+        return None
+
+def get_player_info(encrypted_uid, server_name, token):
+    """Get player info with proper URL for each server (OB55)"""
+    if server_name == "IND":
+        url = "https://client.ind.freefiremobile.com/GetPlayerPersonalShow"
+    elif server_name in {"BR", "US", "SAC", "NA"}:
+        url = "https://client.us.freefiremobile.com/GetPlayerPersonalShow"
+    else:
+        url = "https://clientbp.ppmainecoonghj.com/GetPlayerPersonalShow"
+
+    edata = bytes.fromhex(encrypted_uid)
+    headers = {
+        'User-Agent': "Dalvik/2.1.0 (Linux; U; Android 9; ASUS_Z01QD Build/PI)",
+        'Authorization': f"Bearer {token}",
+        'Content-Type': "application/x-www-form-urlencoded",
+        'X-GA': "v1 1",
+        'ReleaseVersion': "OB55"
+    }
+
+    try:
+        response = requests.post(url, data=edata, headers=headers, verify=False, timeout=10)
+        return decode_protobuf(response.content)
+    except:
+        return None
+
+def like_url_for(server_name):
+    if server_name == "IND":
+        return "https://client.ind.freefiremobile.com/LikeProfile"
+    if server_name in {"BR", "US", "SAC", "NA"}:
+        return "https://client.us.freefiremobile.com/LikeProfile"
+    return "https://clientbp.ppmainecoonghj.com/LikeProfile"
+
+
+def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
+    """Full like pipeline shared by the /like route and cron jobs.
+
+    Returns (ok, data). Always records an entry in history.
+    """
+    accounts = load_accounts(server_name)
+    if not accounts:
+        accounts = load_accounts("PK")
+    if not accounts:
+        store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
+                             ip=ip, detail=f"No accounts found for server {server_name}")
+        return False, {"error": f"No accounts found for server {server_name}", "status": 0}
+
+    start_token_worker()
+    if not _INITIAL_REFRESH_DONE.is_set():
+        log_event(f"like {uid}/{server_name} waiting for initial token prefetch…")
+        _INITIAL_REFRESH_DONE.wait(timeout=180)
+
+    check_token = None
+    for account in accounts[:5]:
+        check_token = get_token(account['uid'])
+        if check_token:
+            break
+    if not check_token:
+        check_token = get_any_token()
+
+    if not check_token:
+        store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
+                             ip=ip, detail="Token cache not ready")
+        return False, {"error": "Token cache not ready - retry in a moment", "status": 0}
+
+    encrypted_uid = enc(uid)
+
+    before = get_player_info(encrypted_uid, server_name, check_token)
+    if before is None:
+        store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
+                             ip=ip, detail="Invalid UID or server")
+        return False, {"error": "Invalid UID or server", "status": 0}
+
+    try:
+        before_data = json.loads(MessageToJson(before))
+        before_like = int(before_data['AccountInfo'].get('Likes', 0))
+    except Exception:
+        store.record_history(uid, server_name, likes_before=0, ok=0, source=source,
+                             job_id=job_id, ip=ip, detail="Data parsing failed (before)")
+        return False, {"error": "Data parsing failed", "status": 0}
+
+    result = asyncio.run(send_all_likes(uid, server_name, like_url_for(server_name)))
+
+    after = get_player_info(encrypted_uid, server_name, check_token)
+    if after is None:
+        store.record_history(uid, server_name, likes_before=before_like, ok=0, source=source,
+                             job_id=job_id, ip=ip, detail="Could not verify likes after command")
+        return False, {"error": "Could not verify likes after command", "status": 0}
+
+    try:
+        after_data = json.loads(MessageToJson(after))
+        after_like = int(after_data['AccountInfo']['Likes'])
+        player_id = int(after_data['AccountInfo']['UID'])
+        player_name = str(after_data['AccountInfo']['PlayerNickname'])
+
+        like_given = after_like - before_like
+        status = 1 if like_given != 0 else 2
+
+        store.record_history(
+            uid=str(player_id), server=server_name, player=player_name,
+            likes_before=before_like, likes_after=after_like, given=like_given,
+            ok=1, source=source, job_id=job_id, ip=ip,
+            detail=f"sent={result.get('fresh_used', 0)} already={result.get('already_liked', 0)}",
+        )
+        log_event(
+            f"{source} like {player_name} ({player_id}/{server_name}): "
+            f"+{like_given} ({before_like} → {after_like})",
+            "ok" if like_given > 0 else "warn",
+        )
+        return True, {
+            "LikesGivenByAPI": like_given,
+            "LikesafterCommand": after_like,
+            "LikesbeforeCommand": before_like,
+            "PlayerNickname": player_name,
+            "UID": player_id,
+            "status": status,
+            "developer": "TSun Studio",
+        }
+    except Exception as e:
+        store.record_history(uid, server_name, likes_before=before_like, ok=0,
+                             source=source, job_id=job_id, ip=ip, detail=f"error: {e}")
+        return False, {"error": str(e), "status": 0}
+
+
+@app.route('/like', methods=['GET'])
+def handle_requests():
+    uid = request.args.get("uid")
+    server_name = request.args.get("server_name", "").upper()
+    key = request.args.get("key")
+    client_ip = request.remote_addr
+
+    if key != API_KEY:
+        return jsonify({"error": "Invalid or missing API key 🔑 (Powered by TSun Studio)"}), 403
+
+    if not uid or not server_name:
+        return jsonify({"error": "UID and server_name are required"}), 400
+
+    if server_name not in VALID_SERVERS:
+        return jsonify({"error": f"Invalid server. Use: {VALID_SERVERS}"}), 400
+
+    today_midnight = get_today_midnight_timestamp()
+    count, last_reset = tracker[client_ip]
+
+    if last_reset < today_midnight:
+        tracker[client_ip] = [0, time.time()]
+        count = 0
+
+    if count >= KEY_LIMIT:
+        return jsonify({"error": "Daily limit reached", "remains": f"(0/{KEY_LIMIT})"}), 429
+
+    ok, data = execute_like(uid, server_name, source="manual", ip=client_ip)
+
+    if ok:
+        if (data.get("LikesGivenByAPI") or 0) > 0:
+            tracker[client_ip][0] += 1
+            count += 1
+        remains = KEY_LIMIT - count
+        data["remains"] = f"({remains}/{KEY_LIMIT})"
+        return jsonify(data)
+
+    # pipeline errors carry status 0 and were answered with HTTP 200 originally
+    code = 200 if data.get("status") == 0 else 500
+    return jsonify(data), code
+
+
+@app.route('/reset-cache', methods=['GET'])
+def reset_cache():
+    key = request.args.get("key")
+    if key != API_KEY:
+        return jsonify({"error": "Invalid key"}), 403
+
+    liked_cache.clear()
+    log_event("like cache cleared via /reset-cache", "warn")
+    return jsonify({"message": "Cache cleared", "credit": "TSun Studio"})
+
+# ==================================================================
+# Controller API (used by the dashboard frontend)
+# ==================================================================
+
+api = Blueprint("api", __name__, url_prefix="/api")
+
+_REFRESH_BUSY = False
+_REFRESH_BUSY_LOCK = threading.Lock()
+_DAILY_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_UID_RE = re.compile(r"^\d{5,15}$")
+
+
+def require_key(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        key = request.headers.get("X-API-Key") or request.args.get("key")
+        if key != API_KEY:
+            return jsonify({"error": "Invalid or missing API key"}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def count_accounts(filename):
+    if not os.path.exists(filename):
+        return 0
+    total = 0
+    try:
+        with open(filename, "r") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and ":" in line:
+                    total += 1
+    except Exception:
+        return 0
+    return total
+
+
+def token_health():
+    now = int(time.time())
+    with TOKEN_LOCK:
+        entries = list(TOKENS.values())
+    return {
+        "cached": len(entries),
+        "valid": sum(1 for e in entries if e["expires_at"] > now + 60),
+        "expiring_soon": sum(1 for e in entries if now + 60 < e["expires_at"] <= now + 3600),
+        "expired": sum(1 for e in entries if e["expires_at"] <= now + 60),
+    }
+
+
+@api.route("/status")
+@require_key
+def api_status():
+    now = int(time.time())
+    likes_today_midnight = get_today_midnight_timestamp()
+    with TOKEN_LOCK:
+        token_files = len(TOKENS)
+    accounts_total = sum(count_accounts(g["file"]) for g in SERVER_GROUPS)
+    stats = store.history_stats()
+    jstats = store.job_stats()
+    return jsonify({
+        "version": APP_VERSION,
+        "uptime_s": round(time.time() - START_TIME, 1),
+        "server_time": now,
+        "api_key_hint": f"{'*' * (len(API_KEY) - 1)}{API_KEY[-1]}" if len(API_KEY) > 1 else "*",
+        "daily_limit": KEY_LIMIT,
+        "worker": {
+            "started": _WORKER_STARTED,
+            "initial_refresh_done": _INITIAL_REFRESH_DONE.is_set(),
+            "refresh_busy": _REFRESH_BUSY,
+        },
+        "scheduler": {
+            "started": job_engine._STARTED,
+            "running_jobs": job_engine.running_ids(),
+        },
+        "tokens": token_health(),
+        "accounts": {"total": accounts_total, "files": len(SERVER_GROUPS)},
+        "liked_cache": {
+            "players": len(liked_cache),
+            "marks": sum(len(v) for v in liked_cache.values()),
+        },
+        "quota_trackers": len(tracker),
+        "likes": {
+            "today": stats["today_likes"],
+            "total": stats["total_likes"],
+            "today_runs": stats["today_runs"],
+            "total_runs": stats["total"],
+        },
+        "jobs": jstats,
+        "midnight_ts": likes_today_midnight,
+    })
+
+
+@api.route("/stats")
+@require_key
+def api_stats():
+    stats = store.history_stats()
+    if stats.get("last"):
+        stats["last"] = dict(stats["last"])
+    stats["jobs"] = store.job_stats()
+    return jsonify(stats)
+
+
+@api.route("/history")
+@require_key
+def api_history():
+    try:
+        limit = min(max(int(request.args.get("limit", 25)), 1), 200)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except ValueError:
+        return jsonify({"error": "limit/offset must be integers"}), 400
+    rows, total = store.query_history(
+        limit=limit, offset=offset,
+        q=request.args.get("q", "").strip(),
+        server=request.args.get("server", "").strip().upper(),
+        source=request.args.get("source", "").strip(),
+        days=request.args.get("days", 0, type=int) or 0,
+    )
+    return jsonify({"rows": rows, "total": total, "limit": limit, "offset": offset})
+
+
+@api.route("/history", methods=["DELETE"])
+@require_key
+def api_history_delete():
+    history_id = request.args.get("id", type=int)
+    if history_id:
+        store.delete_history(history_id)
+        log_event(f"history entry #{history_id} deleted", "warn")
+        return jsonify({"message": f"Deleted entry {history_id}"})
+    if request.args.get("all") in ("1", "true", "yes"):
+        store.delete_history()
+        log_event("history wiped", "warn")
+        return jsonify({"message": "History cleared"})
+    return jsonify({"error": "Pass ?id=<n> or ?all=1"}), 400
+
+
+@api.route("/history/export")
+@require_key
+def api_history_export():
+    rows, _total = store.query_history(limit=100000, offset=0)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "time", "uid", "player", "server", "given",
+                     "before", "after", "ok", "source", "job_id", "ip", "detail"])
+    for r in rows:
+        writer.writerow([
+            r["id"],
+            datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
+            r["uid"], r["player"] or "", r["server"], r["given"],
+            r["likes_before"], r["likes_after"], r["ok"], r["source"],
+            r["job_id"] or "", r["ip"] or "", r["detail"] or "",
+        ])
+    out = buf.getvalue().encode("utf-8")
+    return app.response_class(
+        out,
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=likes-history.csv"},
+    )
+
+
+@api.route("/jobs")
+@require_key
+def api_jobs():
+    running = set(job_engine.running_ids())
+    jobs_list = []
+    for job in store.list_jobs():
+        job["running"] = job["id"] in running
+        jobs_list.append(job)
+    return jsonify({"jobs": jobs_list, "running": sorted(running), "stats": store.job_stats()})
+
+
+def _validate_job_payload(data, partial=False):
+    """Returns (fields, error_response)."""
+    fields = {}
+    if "uid" in data or not partial:
+        uid = str(data.get("uid", "")).strip()
+        if not _UID_RE.match(uid):
+            return None, (jsonify({"error": "uid must be 5-15 digits"}), 400)
+        fields["uid"] = uid
+    if "server" in data or not partial:
+        server = str(data.get("server", "")).strip().upper()
+        if server not in VALID_SERVERS:
+            return None, (jsonify({"error": f"server must be one of {VALID_SERVERS}"}), 400)
+        fields["server"] = server
+    if "name" in data:
+        fields["name"] = str(data.get("name") or "").strip()[:60]
+    if "kind" in data or not partial:
+        kind = str(data.get("kind", "interval"))
+        if kind not in ("interval", "daily"):
+            return None, (jsonify({"error": "kind must be interval or daily"}), 400)
+        fields["kind"] = kind
+    if "interval_minutes" in data or not partial:
+        try:
+            interval = int(data.get("interval_minutes", 60))
+        except (TypeError, ValueError):
+            return None, (jsonify({"error": "interval_minutes must be an integer"}), 400)
+        if interval < 1 or interval > 4320:
+            return None, (jsonify({"error": "interval_minutes must be 1-4320"}), 400)
+        fields["interval_minutes"] = interval
+    if "daily_time" in data or not partial:
+        daily = str(data.get("daily_time", "09:00")).strip()
+        if not _DAILY_TIME_RE.match(daily):
+            return None, (jsonify({"error": "daily_time must be HH:MM (24h)"}), 400)
+        fields["daily_time"] = daily
+    if "max_runs" in data:
+        try:
+            max_runs = int(data.get("max_runs") or 0)
+        except (TypeError, ValueError):
+            return None, (jsonify({"error": "max_runs must be an integer"}), 400)
+        if max_runs < 0 or max_runs > 10000:
+            return None, (jsonify({"error": "max_runs must be 0-10000 (0 = unlimited)"}), 400)
+        fields["max_runs"] = max_runs
+    if "enabled" in data:
+        fields["enabled"] = 1 if data.get("enabled") else 0
+    if "note" in data:
+        fields["note"] = str(data.get("note") or "")[:200]
+    return fields, None
+
+
+@api.route("/jobs", methods=["POST"])
+@require_key
+def api_jobs_create():
+    data = request.get_json(silent=True) or {}
+    fields, err = _validate_job_payload(data, partial=False)
+    if err:
+        return err
+    job = store.create_job(**fields)
+    job_engine.log_event(f"job #{job['id']} '{job['name']}' created for {job['uid']}/{job['server']}", "ok")
+    return jsonify({"job": job}), 201
+
+
+@api.route("/jobs/<int:job_id>", methods=["PATCH"])
+@require_key
+def api_jobs_update(job_id):
+    if not store.get_job(job_id):
+        return jsonify({"error": "job not found"}), 404
+    data = request.get_json(silent=True) or {}
+    fields, err = _validate_job_payload(data, partial=True)
+    if err:
+        return err
+    job = store.update_job(job_id, **fields)
+    job_engine.log_event(f"job #{job_id} updated", "ok")
+    return jsonify({"job": job})
+
+
+@api.route("/jobs/<int:job_id>", methods=["DELETE"])
+@require_key
+def api_jobs_delete(job_id):
+    if not store.get_job(job_id):
+        return jsonify({"error": "job not found"}), 404
+    store.delete_job(job_id)
+    job_engine.log_event(f"job #{job_id} deleted", "warn")
+    return jsonify({"message": f"job {job_id} deleted"})
+
+
+@api.route("/jobs/<int:job_id>/run", methods=["POST"])
+@require_key
+def api_jobs_run(job_id):
+    started, message = job_engine.run_job_now(job_id)
+    if not started:
+        return jsonify({"error": message}), 409
+    return jsonify({"message": "job started", "job_id": job_id})
+
+
+@api.route("/jobs/<int:job_id>/logs")
+@require_key
+def api_job_logs(job_id):
+    if not store.get_job(job_id):
+        return jsonify({"error": "job not found"}), 404
+    limit = min(max(request.args.get("limit", 25, type=int), 1), 200)
+    return jsonify({
+        "job": store.get_job(job_id),
+        "logs": store.job_logs(job_id, limit),
+        "running": job_engine.is_running(job_id),
+    })
+
+
+@api.route("/accounts")
+@require_key
+def api_accounts():
+    now = int(time.time())
+    groups = []
+    for g in SERVER_GROUPS:
+        uids = []
+        if os.path.exists(g["file"]):
+            try:
+                with open(g["file"], "r") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and ":" in line:
+                            uids.append(line.split(":", 1)[0].strip())
+            except Exception:
+                pass
+        with TOKEN_LOCK:
+            valid = sum(
+                1 for u in uids
+                if (entry := TOKENS.get(u)) and entry["expires_at"] > now + 60
+            )
+        groups.append({
+            "file": g["file"],
+            "label": g["label"],
+            "servers": g["servers"],
+            "exists": os.path.exists(g["file"]),
+            "accounts": len(uids),
+            "tokens_valid": valid,
+            "tokens_missing": len(uids) - valid,
+        })
+    return jsonify({"groups": groups, "tokens": token_health()})
+
+
+def _run_token_refresh(force):
+    global _REFRESH_BUSY
+    try:
+        log_event(f"manual token refresh started (force={force})")
+        refresh_tokens(force=force)
+        log_event("manual token refresh finished", "ok")
+    except Exception as e:
+        log_event(f"manual token refresh failed: {e}", "error")
+    finally:
+        with _REFRESH_BUSY_LOCK:
+            _REFRESH_BUSY = False
+
+
+@api.route("/tokens/refresh", methods=["POST"])
+@require_key
+def api_tokens_refresh():
+    global _REFRESH_BUSY
+    data = request.get_json(silent=True) or {}
+    force = bool(data.get("force"))
+    with _REFRESH_BUSY_LOCK:
+        if _REFRESH_BUSY:
+            return jsonify({"error": "refresh already running"}), 409
+        _REFRESH_BUSY = True
+    threading.Thread(target=_run_token_refresh, args=(force,), daemon=True).start()
+    return jsonify({"message": "token refresh started", "force": force})
+
+
+@api.route("/logs")
+@require_key
+def api_logs():
+    limit = min(max(request.args.get("limit", 120, type=int), 1), 400)
+    return jsonify({"logs": store.recent_logs(limit)})
+
+
+@api.route("/clear-cache", methods=["POST"])
+@require_key
+def api_clear_cache():
+    liked_cache.clear()
+    log_event("like cache cleared from dashboard", "warn")
+    return jsonify({"message": "Like cache cleared"})
+
+
+@api.route("/reset-quotas", methods=["POST"])
+@require_key
+def api_reset_quotas():
+    tracker.clear()
+    log_event("IP quota trackers reset from dashboard", "warn")
+    return jsonify({"message": "Quota trackers reset"})
+
+
+app.register_blueprint(api)
+
+
+if __name__ == '__main__':
+    port = int(os.environ.get("SERVER_PORT", os.environ.get("PORT", 2061)))
+    store.init()
+    print(f"🚀 Server started by TSun Studio V{APP_VERSION} on port {port}")
+    start_token_worker()
+    job_engine.start_scheduler()
+    app.run(host='0.0.0.0', port=port, debug=False)

@@ -1,0 +1,1191 @@
+/* TSun Controller — dashboard app (vanilla JS, no build step) */
+(() => {
+  "use strict";
+
+  // ------------------------------------------------------------ state
+  let API_KEY = localStorage.getItem("tc:key") || (window.TSUN && window.TSUN.apiKey) || "";
+  const BASE_URL = (window.TSUN && window.TSUN.baseUrl) || location.origin;
+  const UID_RE = /^\d{5,15}$/;
+  let currentView = "dashboard";
+  let gateOpen = false;
+  const expandedJobs = new Set();
+  const hist = { page: 1, size: 25, total: 0, rows: [] };
+  let logsAuto = true;
+  let keyRevealed = false;
+  const pendingMutations = new Set();
+  const loadingViews = new Set();
+  const queuedViews = new Set();
+  const loadedViews = new Set();
+  const viewErrors = new Map();
+  let lastStatus = null;
+  let statusPending = false;
+  let drawerOpen = false;
+  let overlayReturnFocus = null;
+  const mobileNav = window.matchMedia("(max-width: 900px)");
+
+  const $ = (id) => document.getElementById(id);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  const vibrate = (p) => { if (navigator.vibrate) navigator.vibrate(p); };
+  const icon = (name) => {
+    const paths = {
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      play: '<path d="m8 5 11 7-11 7z"/>',
+      pause: '<path d="M8 5v14M16 5v14"/>',
+      refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/>',
+      trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
+    };
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+  };
+  const scrollBehavior = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+
+  // ------------------------------------------------------------ api
+  async function api(path, opts = {}) {
+    const headers = Object.assign({ "X-API-Key": API_KEY }, opts.headers || {});
+    let body = opts.body;
+    if (opts.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.json);
+    }
+    const method = opts.method || "GET";
+    const mutation = method !== "GET";
+    if (mutation && pendingMutations.has(path)) throw new Error("This action is already in progress.");
+    if (mutation) pendingMutations.add(path);
+    try {
+      const res = await fetch(path, { method, headers, body });
+      if (res.status === 403) { openGate(); const e = new Error("Enter a valid API key to continue."); e.code = 403; throw e; }
+      let data;
+      try { data = await res.json(); } catch { throw new Error("The server returned an unreadable response. Try refreshing."); }
+      if (!res.ok) {
+        const e = new Error((data && data.error) || `Request failed (HTTP ${res.status}).`);
+        e.code = res.status;
+        throw e;
+      }
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("The server returned an invalid response. Try refreshing.");
+      return data;
+    } finally {
+      if (mutation) pendingMutations.delete(path);
+    }
+  }
+
+  // ------------------------------------------------------------ ui helpers
+  let toastTimer;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
+  async function copy(text, msg) {
+    try { await navigator.clipboard.writeText(text); toast(msg || "Copied"); }
+    catch { toast("Couldn't copy"); }
+  }
+
+  const confirmState = { resolver: null };
+  function syncOverlays() {
+    const modalOpen = gateOpen || !$("confirmModal").hidden;
+    $("appShell").inert = modalOpen;
+    $("confirmModal").inert = gateOpen;
+    $("sidebar").inert = mobileNav.matches && !drawerOpen;
+    [$("main"), document.querySelector(".topbar"), document.querySelector("footer")].forEach((node) => {
+      if (node) node.inert = drawerOpen && mobileNav.matches;
+    });
+    document.body.style.overflow = modalOpen || drawerOpen ? "hidden" : "";
+  }
+  function setDrawer(open) {
+    drawerOpen = open && mobileNav.matches;
+    $("appShell").classList.toggle("nav-open", drawerOpen);
+    $("navBackdrop").hidden = !drawerOpen;
+    $("menuToggle").setAttribute("aria-expanded", String(drawerOpen));
+    syncOverlays();
+    if (drawerOpen) $("menuClose").focus();
+  }
+  function confirmBox(title, body, yesLabel = "Confirm") {
+    if (confirmState.resolver) return Promise.resolve(false);
+    overlayReturnFocus = document.activeElement;
+    $("confirmTitle").textContent = title;
+    $("confirmBody").textContent = body || "";
+    $("confirmYes").textContent = yesLabel;
+    $("confirmModal").hidden = false;
+    syncOverlays();
+    $("confirmNo").focus();
+    return new Promise((resolve) => { confirmState.resolver = resolve; });
+  }
+  function closeConfirm(val) {
+    $("confirmModal").hidden = true;
+    syncOverlays();
+    if (overlayReturnFocus && overlayReturnFocus.isConnected && !gateOpen) overlayReturnFocus.focus();
+    if (confirmState.resolver) { confirmState.resolver(val); confirmState.resolver = null; }
+  }
+  document.addEventListener("keydown", (event) => {
+    const overlay = gateOpen ? $("keygate") : !$("confirmModal").hidden ? $("confirmModal") : drawerOpen ? $("sidebar") : null;
+    if (!overlay) return;
+    if (event.key === "Escape" && !gateOpen) {
+      event.preventDefault();
+      if (drawerOpen) { setDrawer(false); $("menuToggle").focus(); }
+      else closeConfirm(false);
+    }
+    if (event.key !== "Tab") return;
+    const nodes = Array.from(overlay.querySelectorAll('a[href], button, input, select, [tabindex="0"]'))
+      .filter((node) => !node.disabled && node.getClientRects().length);
+    const first = nodes[0], last = nodes[nodes.length - 1];
+    if (!first) { event.preventDefault(); return; }
+    if (event.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !overlay.contains(document.activeElement))) {
+      event.preventDefault(); first.focus();
+    }
+  });
+  $("confirmYes").addEventListener("click", () => closeConfirm(true));
+  $("confirmNo").addEventListener("click", () => closeConfirm(false));
+  $("confirmModal").addEventListener("click", (e) => { if (e.target === $("confirmModal")) closeConfirm(false); });
+
+  function timeAgo(ts) {
+    const s = Math.floor((Date.now() / 1000 - ts));
+    if (s < 0) return "just now";
+    if (s < 60) return `${s}s ago`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    return `${Math.floor(s / 86400)}d ago`;
+  }
+  function fmtDateTime(ts) {
+    return new Date(ts * 1000).toLocaleString(undefined, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+  }
+  function fmtUptime(s) {
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d) return `${d}d ${h}h ${m}m`;
+    if (h) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+  function fmtDuration(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
+      m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    if (d) return `${d}d ${h}h`;
+    if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
+    if (m) return `${m}m ${String(s).padStart(2, "0")}s`;
+    return `${s}s`;
+  }
+  const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
+
+  // ------------------------------------------------------------ key gate
+  function openGate() {
+    if (gateOpen) return;
+    overlayReturnFocus = document.activeElement;
+    gateOpen = true;
+    setDrawer(false);
+    $("keygate").hidden = false;
+    syncOverlays();
+    $("keygateInput").focus();
+    setPill(false, "Locked");
+  }
+  $("keygateForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const button = $("keygateForm").querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    const key = $("keygateInput").value.trim();
+    if (!key) return;
+    button.disabled = true;
+    $("keygateError").hidden = true;
+    try {
+      const res = await fetch("/api/status", { headers: { "X-API-Key": key } });
+      if (!res.ok) throw new Error(res.status === 403 ? "That API key was rejected. Try again." : `Server unavailable (HTTP ${res.status}). Try again.`);
+      const status = await res.json();
+      if (!status || !status.version) throw new Error("The server returned an invalid status response.");
+      API_KEY = key;
+      localStorage.setItem("tc:key", key);
+      $("keygate").hidden = true;
+      $("keygateInput").value = "";
+      gateOpen = false;
+      syncOverlays();
+      toast("Unlocked");
+      updateKeyDependent();
+      applyStatus(status);
+      activateView(routeFromHash());
+      $("pageTitle").focus();
+    } catch (error) {
+      $("keygateError").textContent = error.message || "Could not connect. Try again.";
+      $("keygateError").hidden = false;
+    } finally { button.disabled = false; }
+  });
+
+  function setPill(ok, text) {
+    const pill = $("statusPill");
+    pill.classList.toggle("off", !ok);
+    $("statusPillText").textContent = text || (ok ? "Online" : "Offline");
+  }
+
+  function updateKeyDependent() {
+    $("exportBtn").href = `/api/history/export?key=${encodeURIComponent(API_KEY)}`;
+    $("exampleUrl").textContent = `${BASE_URL}/like?uid=123456789&server_name=PK&key=${API_KEY}`;
+    renderKeyDisplay();
+  }
+
+  // ------------------------------------------------------------ router
+  const VIEWS = ["dashboard", "send", "jobs", "history", "accounts", "logs", "settings"];
+  const VIEW_LABELS = { dashboard: "Overview", send: "Send likes", jobs: "Scheduled jobs", history: "History", accounts: "Accounts & tokens", logs: "Live logs", settings: "Settings" };
+  function routeFromHash() { return (location.hash || "#/dashboard").replace(/^#\//, "").split("?")[0]; }
+  function go(view) {
+    if (routeFromHash() === view) activateView(view);
+    else location.hash = `#/${view}`;
+  }
+
+  function activateView(view) {
+    if (!VIEWS.includes(view)) view = "dashboard";
+    currentView = view;
+    VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== view; });
+    $$(".tab").forEach((tab) => {
+      const active = tab.dataset.view === view;
+      tab.classList.toggle("active", active);
+      if (active) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    });
+    $("pageTitle").textContent = VIEW_LABELS[view];
+    document.title = `${VIEW_LABELS[view]} · TSun Controller`;
+    const fromDrawer = drawerOpen;
+    setDrawer(false);
+    if (fromDrawer) $("pageTitle").focus();
+    showViewState(view);
+    loadView(view);
+  }
+
+  function showViewState(view) {
+    if (view !== currentView) return;
+    const error = viewErrors.get(view);
+    const loading = loadingViews.has(view);
+    const notice = $("viewNotice");
+    notice.hidden = !error && !loading;
+    notice.dataset.state = error ? (loadedViews.has(view) ? "stale" : "error") : "loading";
+    $("viewNoticeText").textContent = error
+      ? `${loadedViews.has(view) ? "Some information may be out of date. " : ""}${error}`
+      : loadedViews.has(view) ? "Refreshing this view…" : "Loading your workspace…";
+    $("retryView").hidden = !error;
+    $("retryView").disabled = loading;
+    $("refreshView").disabled = loading;
+    $(`view-${view}`).setAttribute("aria-busy", String(loading));
+  }
+
+  async function loadView(view = currentView, force = false) {
+    if (gateOpen) return;
+    if (loadingViews.has(view)) { if (force) queuedViews.add(view); return; }
+    if (view === "logs" && !logsAuto) return;
+    const loaders = { dashboard: loadDashboard, send: loadSendRecent, jobs: () => loadJobs(force), history: loadHistory, accounts: loadAccounts, logs: loadLogs, settings: loadSettings };
+    loadingViews.add(view);
+    viewErrors.delete(view);
+    showViewState(view);
+    try {
+      await loaders[view]();
+      loadedViews.add(view);
+      if (view === currentView) $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+    } catch (error) {
+      if (error.code !== 403) viewErrors.set(view, error.message || "Could not connect. Check your connection and retry.");
+    } finally {
+      loadingViews.delete(view);
+      showViewState(view);
+      if (queuedViews.delete(view)) await loadView(view, true);
+    }
+  }
+
+  function applyStatus(status) {
+    lastStatus = status;
+    setPill(true);
+    $("appVersion").textContent = `v${status.version}`;
+    $("jobsBadge").hidden = !status.jobs.active;
+    $("jobsBadge").textContent = status.jobs.active;
+    ["qaRefreshTokens", "qaForceRefresh", "accRefresh", "accForce"].forEach((id) => {
+      $(id).disabled = status.worker.refresh_busy || pendingMutations.has("/api/tokens/refresh");
+    });
+  }
+  async function refreshStatus() {
+    if (gateOpen || statusPending) return;
+    statusPending = true;
+    try { applyStatus(await api("/api/status")); }
+    catch (error) { setPill(false, error.code === 403 ? "Locked" : "Unavailable"); }
+    finally { statusPending = false; }
+  }
+
+  window.addEventListener("hashchange", () => activateView(routeFromHash()));
+  $$(".tab").forEach((tab) => tab.addEventListener("click", (event) => {
+    if (routeFromHash() === tab.dataset.view) { event.preventDefault(); activateView(tab.dataset.view); }
+  }));
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    $("main").focus();
+  });
+  $("menuToggle").addEventListener("click", () => setDrawer(!drawerOpen));
+  ["menuClose", "navBackdrop"].forEach((id) => $(id).addEventListener("click", () => { setDrawer(false); $("menuToggle").focus(); }));
+  mobileNav.addEventListener("change", () => setDrawer(false));
+  $("refreshView").addEventListener("click", () => { refreshStatus(); loadView(); });
+  $("retryView").addEventListener("click", () => { refreshStatus(); loadView(); });
+
+  // ============================================================ DASHBOARD
+  async function loadDashboard() {
+    const results = await Promise.allSettled([
+      api("/api/status"), api("/api/stats"), api("/api/history?limit=5"),
+    ]);
+    const [status, stats, recent] = results.map((result) => result.status === "fulfilled" ? result.value : null);
+    if (!status) {
+      setPill(false, gateOpen ? "Locked" : "Unavailable");
+      throw results[0].reason;
+    }
+    if (gateOpen) return;
+    applyStatus(status);
+    $("statLikesToday").textContent = fmt(status.likes.today);
+    $("statRunsToday").textContent = `${fmt(status.likes.today_runs)} runs today`;
+    $("statLikesTotal").textContent = fmt(status.likes.total);
+    const totalRuns = status.likes.total_runs || 0;
+    const okRate = stats && stats.success_runs + stats.failed_runs > 0 ? pct(stats.success_runs, stats.success_runs + stats.failed_runs) : null;
+    $("statTotalRuns").textContent = `${fmt(totalRuns)} runs${okRate === null ? "" : ` · ${okRate}% successful`}`;
+    $("statJobsActive").textContent = `${fmt(status.jobs.active)}/${fmt(status.jobs.total)}`;
+    $("statJobRuns").textContent = `${fmt(status.jobs.runs)} runs · +${fmt(status.jobs.given)} likes`;
+    $("statTokens").textContent = `${fmt(status.tokens.valid)}/${fmt(status.tokens.cached)}`;
+    $("statAccounts").textContent = `${fmt(status.accounts.total)} accounts`;
+
+    $("jobsBadge").hidden = !status.jobs.active;
+    $("jobsBadge").textContent = status.jobs.active;
+
+    $("sysUptime").textContent = `uptime ${fmtUptime(status.uptime_s)}`;
+    $("sysWorker").textContent = `tokens: ${status.worker.initial_refresh_done ? "ready" : "warming up"}`;
+    $("sysScheduler").textContent = `scheduler: ${status.scheduler.started ? "on" : "off"}`
+      + (status.scheduler.running_jobs.length ? ` · ${status.scheduler.running_jobs.length} running` : "");
+    $("sysCache").textContent = `cache: ${fmt(status.liked_cache.players)} players / ${fmt(status.liked_cache.marks)} marks`;
+
+    if (stats) {
+      renderChart(stats.daily || []);
+      renderServerTable(stats.by_server || []);
+      renderTopPlayers(stats.top_players || []);
+    }
+    if (recent && recent.rows) renderFeed($("recentFeed"), $("recentEmpty"), recent.rows);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+
+  function renderChart(daily) {
+    const wrap = $("barChart");
+    const days = daily;
+    const max = Math.max(1, ...days.map((d) => d.likes));
+    $("chartTotal").textContent = `${fmt(days.reduce((sum, day) => sum + day.likes, 0))} likes · server dates`;
+    wrap.innerHTML = days.length ? days.map((d) => {
+      const height = d.likes > 0 ? Math.max(2, Math.round((d.likes / max) * 100)) : 0;
+      const label = new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return `<div class="bcol" aria-label="${esc(label)}: ${fmt(d.likes)} likes">
+        <span class="bval">${fmt(d.likes)}</span>
+        <div class="btrack" aria-hidden="true"><div class="bfill ${d.likes ? "" : "zero"}" style="--bar-size:${height}%"></div></div>
+        <span class="blabel">${esc(label)}</span>
+      </div>`;
+    }).join("") : `<p class="empty chart-empty">Your activity will appear here after the first recorded run.</p>`;
+  }
+
+  function renderServerTable(byServer) {
+    const body = $("serverTable").querySelector("tbody");
+    $("serverEmpty").classList.toggle("hidden", byServer.length > 0);
+    body.innerHTML = byServer.map((s) => `<tr>
+      <td><span class="srv-chip">${esc(s.server)}</span></td>
+      <td class="td-num">${fmt(s.runs)}</td>
+      <td class="td-num">${fmt(s.ok_runs)}</td>
+      <td class="td-num h-likes pos">+${fmt(s.likes)}</td>
+    </tr>`).join("");
+  }
+
+  function renderTopPlayers(players) {
+    const wrap = $("topPlayers");
+    $("topEmpty").style.display = players.length ? "none" : "";
+    wrap.innerHTML = players.map((p) => `<li>
+      <span class="avatar sm">${esc((p.player || "?").trim().charAt(0).toUpperCase() || "?")}</span>
+      <span class="h-main">
+        <span class="h-name">${esc(p.player || `UID ${p.uid}`)}</span>
+        <span class="h-sub">${esc(p.uid)} · ${esc(p.server)} · ${fmt(p.runs)} runs</span>
+      </span>
+      <span class="h-likes pos">+${fmt(p.likes)}</span>
+    </li>`).join("");
+  }
+
+  function renderFeed(listEl, emptyEl, rows) {
+    emptyEl.style.display = rows.length ? "none" : "";
+    listEl.innerHTML = rows.map((r) => `<li>
+      <span class="avatar sm ${r.ok ? "" : "grey"}">${esc((r.player || "?").trim().charAt(0).toUpperCase() || "?")}</span>
+      <span class="h-main">
+        <span class="h-name">${esc(r.player || `UID ${r.uid}`)}</span>
+        <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}</span>
+      </span>
+      <span class="h-likes ${r.given > 0 ? "pos" : r.ok ? "zero" : "neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</span>
+    </li>`).join("");
+  }
+
+  // quick actions
+  $("qaRefreshTokens").addEventListener("click", () => triggerRefresh(false));
+  $("qaForceRefresh").addEventListener("click", () => triggerRefresh(true));
+  async function triggerRefresh(force) {
+    const buttons = ["qaRefreshTokens", "qaForceRefresh", "accRefresh", "accForce"].map($);
+    if (buttons.some((button) => button.disabled)) return;
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      await api("/api/tokens/refresh", { method: "POST", json: { force } });
+      toast(force ? "Full token refresh started" : "Token refresh started");
+      await refreshStatus();
+      await loadView();
+    } catch (e) { if (e.code !== 403) toast(e.message); }
+    finally { buttons.forEach((button) => { button.disabled = !!(lastStatus && lastStatus.worker.refresh_busy); }); }
+  }
+  $("qaClearCache").addEventListener("click", async () => {
+    if (!(await confirmBox("Clear like cache?", "Accounts will be able to like the same players again.", "Clear"))) return;
+    try { await api("/api/clear-cache", { method: "POST" }); toast("Like cache cleared"); }
+    catch (e) { if (e.code !== 403) toast(e.message); }
+  });
+  $("qaNewJob").addEventListener("click", () => { go("jobs"); activateView("jobs"); openJobForm(); });
+  $("dashAllHistory").addEventListener("click", () => go("history"));
+
+  // ============================================================ SEND
+  const form = $("likeForm"), uidInput = $("uid"), uidWrap = $("uidWrap"), uidHint = $("uidHint");
+  const sendBtn = $("sendBtn"), output = $("output");
+  const defaultHint = uidHint.textContent;
+  const sendBtnHTML = sendBtn.innerHTML;
+  let busy = false;
+
+  function selectedServer(frm) {
+    const r = frm.querySelector('input[name="server"]:checked');
+    return r ? r.value : null;
+  }
+  function setServer(code) {
+    const r = form.querySelector(`input[name="server"][value="${code}"]`);
+    if (r) r.checked = true;
+  }
+  setServer(localStorage.getItem("tc:server") || "PK");
+
+  uidInput.addEventListener("input", () => {
+    const digits = uidInput.value.replace(/\D/g, "");
+    if (digits !== uidInput.value) uidInput.value = digits;
+    setUidError(null);
+  });
+  function setUidError(msg) {
+    uidWrap.classList.toggle("invalid", !!msg);
+    uidHint.classList.toggle("error", !!msg);
+    uidHint.textContent = msg || defaultHint;
+    uidInput.setAttribute("aria-invalid", msg ? "true" : "false");
+  }
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    $("pasteBtn").hidden = false;
+    $("pasteBtn").addEventListener("click", async () => {
+      try {
+        const digits = (await navigator.clipboard.readText()).replace(/\D/g, "").slice(0, 15);
+        if (!digits) return toast("No UID in clipboard");
+        uidInput.value = digits;
+        setUidError(null);
+      } catch { toast("Clipboard access denied"); }
+    });
+  }
+
+  function setBusy(on, seconds) {
+    busy = on;
+    sendBtn.disabled = on;
+    if (!on) { sendBtn.innerHTML = sendBtnHTML; return; }
+    sendBtn.replaceChildren(el("span", "spinner"), el("span", null, `Sending… ${seconds || 0}s`));
+  }
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+
+  function renderLoading(uid, server) {
+    const card = el("div", "card status-card");
+    const body = el("div", "loading-body");
+    body.append(el("span", "spinner"));
+    const txt = el("div");
+    txt.append(el("p", "status-title", "Sending likes…"));
+    txt.append(el("p", "status-sub", `UID ${uid} · ${server} server`));
+    body.append(txt);
+    const bar = el("div", "bar"); bar.append(el("span"));
+    card.append(body, bar, el("p", "note", "Keep this page open. It can take up to a minute."));
+    output.replaceChildren(card);
+  }
+
+  function playerBlock(name, uid) {
+    const wrap = el("div", "player");
+    wrap.append(el("div", "avatar", (name || "?").trim().charAt(0).toUpperCase() || "?"));
+    const info = el("div", "player-info");
+    info.append(el("p", "player-name", name || "Unknown player"));
+    const uidBtn = el("button", "uid-btn");
+    uidBtn.type = "button";
+    uidBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+    uidBtn.prepend(document.createTextNode(`UID ${uid}`));
+    uidBtn.addEventListener("click", () => copy(String(uid), "UID copied"));
+    info.append(uidBtn);
+    wrap.append(info);
+    return wrap;
+  }
+
+  function renderResult(d, server, seconds) {
+    const given = Number(d.LikesGivenByAPI) || 0;
+    const ok = given > 0;
+    const card = el("div", "card status-card");
+    const head = el("div", "status-head");
+    head.append(el("span", `badge ${ok ? "success" : "warn"}`, ok ? "Likes sent" : "No new likes"));
+    head.append(el("span", "meta", `${server} · ${seconds}s`));
+    card.append(head, playerBlock(d.PlayerNickname, d.UID));
+
+    const big = el("div", "big");
+    big.append(el("span", `big-num ${ok ? "success" : "warn"}`, `${given > 0 ? "+" : ""}${fmt(given)}`));
+    big.append(el("span", "big-label", given === 1 ? "like added" : "likes added"));
+    card.append(big);
+
+    const stats = el("div", "stats-split");
+    const stat = (label, value) => {
+      const s = el("div", "stat-box");
+      s.append(el("p", "stat-label", label), el("p", "stat-value", fmt(value)));
+      return s;
+    };
+    const arrow = el("span", "arrow");
+    arrow.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+    stats.append(stat("Before", d.LikesbeforeCommand), arrow, stat("After", d.LikesafterCommand));
+    card.append(stats);
+
+    if (!ok) card.append(el("p", "note", "No new likes — our accounts have likely already liked this player today. Try again after the daily reset, or clear the like cache from Settings."));
+
+    const m = /(\d+)\s*\/\s*(\d+)/.exec(d.remains || "");
+    if (m) {
+      const left = +m[1], total = +m[2];
+      const q = el("div", "quota");
+      const row = el("div", "quota-row");
+      row.append(el("span", null, "Daily requests left"), el("strong", null, `${fmt(left)} / ${fmt(total)}`));
+      const bar = el("div", "bar"); const fill = el("span");
+      fill.style.setProperty("--w", `${Math.max(2, (left / total) * 100)}%`);
+      bar.append(fill);
+      q.append(row, bar);
+      card.append(q);
+    }
+
+    const btns = el("div", "btn-row");
+    const share = el("button", "btn", "Share");
+    share.type = "button";
+    share.addEventListener("click", async () => {
+      const text = `Free Fire likes for ${d.PlayerNickname} (UID ${d.UID}, ${server}): +${d.LikesGivenByAPI} likes · ${fmt(d.LikesbeforeCommand)} → ${fmt(d.LikesafterCommand)}\n${location.origin}`;
+      if (navigator.share) { try { await navigator.share({ text }); } catch {} }
+      else copy(text, "Result copied");
+    });
+    const again = el("button", "btn", "New UID");
+    again.type = "button";
+    again.addEventListener("click", () => {
+      uidInput.value = "";
+      output.replaceChildren();
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
+      uidInput.focus();
+    });
+    btns.append(share, again);
+    card.append(btns);
+    output.replaceChildren(card);
+  }
+
+  function renderError(title, message, canRetry) {
+    const card = el("div", "card status-card");
+    const head = el("div", "status-head");
+    head.append(el("span", "badge danger", "Failed"));
+    card.append(head);
+    const txt = el("div");
+    txt.append(el("p", "status-title", title), el("p", "status-sub", message));
+    card.append(txt);
+    if (canRetry) {
+      const b = el("button", "btn", "Try again");
+      b.type = "button";
+      b.addEventListener("click", () => form.requestSubmit());
+      const row = el("div", "btn-row"); row.append(b);
+      card.append(row);
+    }
+    output.replaceChildren(card);
+  }
+
+  function errorInfo(status, data) {
+    const msg = (data && data.error) ? String(data.error) : "";
+    if (status === 429) return ["Daily limit reached", "You've used all your requests for today. Come back after midnight.", false];
+    if (status === 403) return ["Access denied", msg || "The API key was rejected.", false];
+    if (/invalid uid/i.test(msg)) return ["Player not found", "Double-check the UID and make sure the right server is selected.", true];
+    if (/token cache not ready/i.test(msg)) return ["Server is warming up", "We're still preparing accounts. Please try again in a minute.", true];
+    if (status === 504 || status === 408) return ["Request timed out", "The server took too long. Please try again.", true];
+    return ["Something went wrong", msg || `Unexpected response from the server (HTTP ${status}).`, true];
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const uid = uidInput.value.trim();
+    const server = selectedServer(form);
+    if (!UID_RE.test(uid)) {
+      setUidError(uid ? "UID should be 5–15 digits." : "Enter a player UID.");
+      vibrate(40);
+      uidInput.focus();
+      return;
+    }
+    if (!server) { toast("Pick a server"); return; }
+
+    localStorage.setItem("tc:server", server);
+    uidInput.blur();
+    renderLoading(uid, server);
+    output.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+
+    const started = Date.now();
+    const elapsed = () => Math.round((Date.now() - started) / 1000);
+    setBusy(true, 0);
+    const tick = setInterval(() => setBusy(true, elapsed()), 1000);
+
+    let res, data = null;
+    try {
+      const q = new URLSearchParams({ uid, server_name: server, key: API_KEY });
+      res = await fetch(`/like?${q}`, { headers: { Accept: "application/json" } });
+      try { data = await res.json(); } catch {}
+    } catch {
+      clearInterval(tick); setBusy(false);
+      renderError(navigator.onLine ? "Connection failed" : "You're offline", "Check your internet connection and try again.", true);
+      vibrate([40, 60, 40]);
+      return;
+    }
+    clearInterval(tick); setBusy(false);
+
+    if (res.ok && data && !data.error && data.status !== 0 && data.UID != null) {
+      renderResult(data, server, elapsed());
+      vibrate(Number(data.LikesGivenByAPI) > 0 ? 60 : [30, 50, 30]);
+      loadView("send");
+    } else {
+      const [title, msg, retry] = errorInfo(res.status, data);
+      renderError(title, msg, retry);
+      if (res.status === 403) openGate();
+      vibrate([40, 60, 40]);
+    }
+    output.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  });
+
+  async function loadSendRecent() {
+    const r = await api("/api/history?limit=8");
+    renderFeed($("sendRecent"), $("sendRecentEmpty"), r.rows || []);
+  }
+  $("sendViewAll").addEventListener("click", () => go("history"));
+
+  // ============================================================ JOBS
+  const jobForm = $("jobForm");
+  $("jobFormToggle").addEventListener("click", () => {
+    jobForm.hidden ? openJobForm() : closeJobForm();
+  });
+  function openJobForm() {
+    jobForm.hidden = false;
+    $("jobFormToggle").textContent = "Close form";
+    $("jobFormToggle").setAttribute("aria-expanded", "true");
+    $("jobName").focus();
+  }
+  function closeJobForm() {
+    jobForm.hidden = true;
+    jobForm.reset();
+    $("jobEditId").value = "";
+    $("jobSubmit").textContent = "Create job";
+    $("jobFormToggle").textContent = "New job";
+    $("jobFormToggle").setAttribute("aria-expanded", "false");
+    $("jobFormError").hidden = true;
+    $("jobUidWrap").classList.remove("invalid");
+    $("jobUid").removeAttribute("aria-invalid");
+    $("jobInterval").removeAttribute("aria-invalid");
+    setKind("interval");
+    $("jobInterval").value = 60;
+    $("jobIntervalUnit").value = "1";
+    $("jobInterval").max = "4320";
+    $("jobDaily").value = "09:00";
+    $("jobMaxRuns").value = 0;
+    $("jobEnabled").checked = true;
+    $("jobFormToggle").focus();
+  }
+  jobForm.addEventListener("invalid", (event) => {
+    jobError(event.target.id === "jobInterval" ? "Choose an interval between 1 minute and 3 days." : event.target.validationMessage);
+  }, true);
+  $("jobCancel").addEventListener("click", closeJobForm);
+
+  function setKind(kind) {
+    $$("#jobKindSeg .seg-btn").forEach((button) => {
+      button.classList.toggle("active", button.dataset.kind === kind);
+      button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+    });
+    $("jobIntervalField").hidden = kind !== "interval";
+    $("jobDailyField").hidden = kind !== "daily";
+    $("jobInterval").disabled = kind !== "interval";
+    $("jobIntervalUnit").disabled = kind !== "interval";
+    $("jobDaily").disabled = kind !== "daily";
+  }
+  $("jobIntervalUnit").addEventListener("change", () => {
+    $("jobInterval").max = String(4320 / Number($("jobIntervalUnit").value));
+  });
+  function jobError(message, field) {
+    $("jobFormError").textContent = message;
+    $("jobFormError").hidden = false;
+    if (field) { field.setAttribute("aria-invalid", "true"); field.focus(); }
+  }
+  $$("#jobKindSeg .seg-btn").forEach((b) => b.addEventListener("click", () => setKind(b.dataset.kind)));
+
+  jobForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("jobSubmit").disabled) return;
+    $("jobFormError").hidden = true;
+    const editId = $("jobEditId").value;
+    const uid = $("jobUid").value.trim();
+    if (!UID_RE.test(uid)) { jobError("Player UID must be 5–15 digits.", $("jobUid")); $("jobUidWrap").classList.add("invalid"); return; }
+    $("jobUidWrap").classList.remove("invalid");
+    $("jobUid").removeAttribute("aria-invalid");
+
+    const kind = document.querySelector("#jobKindSeg .seg-btn.active").dataset.kind;
+    const intervalMinutes = kind === "interval" ? Number($("jobInterval").value) * Number($("jobIntervalUnit").value) : 60;
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 4320) {
+      jobError("Choose an interval between 1 minute and 3 days.", $("jobInterval"));
+      return;
+    }
+    $("jobInterval").removeAttribute("aria-invalid");
+    const payload = {
+      uid,
+      server: $("jobServer").value,
+      name: $("jobName").value.trim() || `Job ${uid}`,
+      kind,
+      interval_minutes: intervalMinutes,
+      daily_time: $("jobDaily").value || "09:00",
+      max_runs: Number($("jobMaxRuns").value) || 0,
+      enabled: $("jobEnabled").checked,
+      note: $("jobNote").value.trim(),
+    };
+    $("jobSubmit").disabled = true;
+    $("jobCancel").disabled = true;
+    $("jobFormToggle").disabled = true;
+    try {
+      if (editId) {
+        await api(`/api/jobs/${editId}`, { method: "PATCH", json: payload });
+        toast("Job updated");
+      } else {
+        await api("/api/jobs", { method: "POST", json: payload });
+        toast("Job created");
+      }
+      closeJobForm();
+      await loadView("jobs", true);
+      $("jobFormToggle").disabled = false;
+      $("jobFormToggle").focus();
+    } catch (err) { if (err.code !== 403) jobError(err.message); }
+    finally {
+      $("jobSubmit").disabled = false;
+      $("jobCancel").disabled = false;
+      $("jobFormToggle").disabled = false;
+    }
+  });
+
+  function scheduleText(job) {
+    if (job.kind === "daily") return `daily at ${esc(job.daily_time)}`;
+    const m = job.interval_minutes;
+    if (m % 1440 === 0) return `every ${m / 1440 === 1 ? "" : m / 1440 + " "}day${m / 1440 > 1 ? "s" : ""}`;
+    if (m % 60 === 0) return `every ${m / 60 === 1 ? "" : m / 60 + " "}hour${m / 60 > 1 ? "s" : ""}`;
+    return `every ${m} min`;
+  }
+
+  let jobsSignature = "";
+  async function loadJobs(force = false) {
+    const data = await api("/api/jobs");
+    const jobs = data.jobs || [];
+    $("jobsEmpty").style.display = jobs.length ? "none" : "";
+    $("jobsBadge").hidden = !data.stats || !data.stats.active;
+    if (data.stats) $("jobsBadge").textContent = data.stats.active;
+
+    const signature = JSON.stringify(jobs);
+    if (!force && (signature === jobsSignature || $("jobList").contains(document.activeElement))) {
+      for (const id of expandedJobs) await loadJobLogs(id);
+      return;
+    }
+    jobsSignature = signature;
+    const existingIds = new Set(jobs.map((job) => job.id));
+    expandedJobs.forEach((id) => { if (!existingIds.has(id)) expandedJobs.delete(id); });
+    $("jobList").innerHTML = jobs.map((j) => {
+      const running = j.running;
+      const nextHtml = running
+        ? '<span class="job-next">running now…</span>'
+        : j.enabled
+          ? `<span class="job-next countdown" data-countdown="${j.next_run || 0}"></span>`
+          : '<span class="job-next" style="color:var(--subtle)">paused</span>';
+      const lastHtml = j.last_run
+        ? `${j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—"} <span class="muted small">${timeAgo(j.last_run)}</span>`
+        : '<span class="muted small">never run</span>';
+      const runsHtml = `${fmt(j.runs_done)}${j.max_runs > 0 ? ` / ${fmt(j.max_runs)}` : ""}`;
+      return `<div class="job-card ${j.enabled ? "" : "paused"}" data-job="${j.id}">
+        <div class="job-top">
+          <div>
+            <div class="job-name">${esc(j.name || `Job ${j.uid}`)}</div>
+            <div class="job-target">UID ${esc(j.uid)} · <span class="srv-chip">${esc(j.server)}</span></div>
+          </div>
+          <label class="switch" title="${j.enabled ? "Pause" : "Enable"}">
+            <input type="checkbox" data-act="toggle" aria-label="Enable ${esc(j.name || `job ${j.id}`)}" ${j.enabled ? "checked" : ""}>
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="job-meta">
+          <span class="badge info">${icon("clock")} ${scheduleText(j)}</span>
+          ${j.enabled ? "" : '<span class="badge warn">paused</span>'}
+          ${j.running ? '<span class="badge success">running</span>' : ""}
+        </div>
+        <div class="job-sched">Next: ${nextHtml}</div>
+        <div class="job-stats">
+          <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Last result</p><p class="stat-value">${lastHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Next run</p><p class="stat-value">${running ? "now" : j.enabled ? fmtDateTime(j.next_run || 0) : "—"}</p></div>
+        </div>
+        ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}
+        <div class="job-actions">
+          <button class="btn small" data-act="run" ${running ? "disabled" : ""}>${icon("play")} Run now</button>
+          <button class="btn small" data-act="logs" aria-expanded="${expandedJobs.has(j.id)}" aria-controls="job-logs-${j.id}">Logs</button>
+          <button class="btn small" data-act="edit">Edit</button>
+          <button class="btn small danger" data-act="delete">Delete</button>
+        </div>
+        <div class="job-logs" id="job-logs-${j.id}" data-logs="${j.id}" ${expandedJobs.has(j.id) ? "" : "hidden"}>
+          <h4>Run history</h4><div class="loglist-sm" data-logbody="${j.id}">Loading…</div>
+        </div>
+      </div>`;
+    }).join("");
+
+    tickCountdowns();
+    for (const id of expandedJobs) await loadJobLogs(id);
+  }
+
+  $("jobList").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    const card = btn.closest("[data-job]");
+    const jobId = Number(card.dataset.job);
+    const act = btn.dataset.act;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      if (act === "run") {
+        await api(`/api/jobs/${jobId}/run`, { method: "POST" });
+        toast("Job started");
+        await loadView("jobs", true);
+      } else if (act === "delete") {
+        const job = await api(`/api/jobs/${jobId}/logs`).catch(() => null);
+        const name = (job && job.job && job.job.name) || `#${jobId}`;
+        if (!(await confirmBox("Delete job?", `“${name}” and its run logs will be removed.`, "Delete"))) return;
+        await api(`/api/jobs/${jobId}`, { method: "DELETE" });
+        toast("Job deleted");
+        await loadView("jobs", true);
+        $("jobFormToggle").focus();
+      } else if (act === "edit") {
+        const data = await api(`/api/jobs/${jobId}/logs`);
+        fillJobForm(data.job);
+        openJobForm();
+        window.scrollTo({ top: 0, behavior: scrollBehavior() });
+      } else if (act === "logs") {
+        if (expandedJobs.has(jobId)) expandedJobs.delete(jobId);
+        else expandedJobs.add(jobId);
+        const expanded = expandedJobs.has(jobId);
+        btn.setAttribute("aria-expanded", String(expanded));
+        card.querySelector(".job-logs").hidden = !expanded;
+        if (expanded) await loadJobLogs(jobId);
+      }
+    } catch (err) { if (err.code !== 403) toast(err.message); }
+    finally {
+      btn.disabled = false;
+      if (!btn.isConnected && act !== "delete") {
+        const replacement = document.querySelector(`[data-job="${jobId}"] [data-act="${act}"]`);
+        if (replacement && !replacement.disabled) replacement.focus();
+        else $("jobFormToggle").focus();
+      }
+    }
+  });
+
+  $("jobList").addEventListener("change", async (e) => {
+    const input = e.target.closest('input[data-act="toggle"]');
+    if (!input) return;
+    if (input.disabled) return;
+    const jobId = Number(input.closest("[data-job]").dataset.job);
+    const enabled = input.checked;
+    input.disabled = true;
+    try {
+      await api(`/api/jobs/${jobId}`, { method: "PATCH", json: { enabled } });
+      toast(enabled ? "Job enabled" : "Job paused");
+    } catch (err) { input.checked = !enabled; if (err.code !== 403) toast(err.message); }
+    finally {
+      input.disabled = false;
+      await loadView("jobs", true);
+      const replacement = document.querySelector(`[data-job="${jobId}"] [data-act="toggle"]`);
+      if (replacement) replacement.focus();
+    }
+  });
+
+  function fillJobForm(j) {
+    $("jobEditId").value = j.id;
+    $("jobName").value = j.name || "";
+    $("jobUid").value = j.uid;
+    $("jobServer").value = j.server;
+    $("jobMaxRuns").value = j.max_runs || 0;
+    $("jobNote").value = j.note || "";
+    $("jobEnabled").checked = !!j.enabled;
+    setKind(j.kind);
+    if (j.kind === "daily") {
+      $("jobDaily").value = j.daily_time || "09:00";
+    } else {
+      const m = j.interval_minutes || 60;
+      let unit = "1", val = m;
+      if (m % 1440 === 0) { unit = "1440"; val = m / 1440; }
+      else if (m % 60 === 0) { unit = "60"; val = m / 60; }
+      $("jobInterval").value = val;
+      $("jobIntervalUnit").value = unit;
+      $("jobInterval").max = String(4320 / Number(unit));
+    }
+    $("jobFormError").hidden = true;
+    $("jobSubmit").textContent = "Save changes";
+  }
+
+  async function loadJobLogs(jobId) {
+    try {
+      const data = await api(`/api/jobs/${jobId}/logs?limit=12`);
+      const body = document.querySelector(`[data-logbody="${jobId}"]`);
+      const wrap = document.querySelector(`[data-logs="${jobId}"]`);
+      if (!body || !wrap) return;
+      wrap.hidden = !expandedJobs.has(jobId);
+      body.innerHTML = (data.logs || []).length ? `<ul class="loglist">${data.logs.map((l) => `
+          <li class="${l.ok ? "ok" : "error"}">
+            <span class="log-time">${fmtDateTime(l.ts)}</span>
+            <span class="log-msg">${l.ok ? `+${fmt(l.given)} likes` : "Failed"} · ${esc(l.duration_s)}s · ${esc(l.detail || "")}</span>
+          </li>`).join("")}</ul>` : '<p class="empty">No runs logged yet.</p>';
+    } catch (error) {
+      const body = document.querySelector(`[data-logbody="${jobId}"]`);
+      if (body) body.textContent = error.message || "Unable to load run history.";
+    }
+  }
+
+  function tickCountdowns() {
+    $$("[data-countdown]").forEach((n) => {
+      const left = Number(n.dataset.countdown) - Date.now() / 1000;
+      n.textContent = left <= 0 ? "due any moment…" : `in ${fmtDuration(left)} (${fmtDateTime(Number(n.dataset.countdown))})`;
+    });
+  }
+  setInterval(tickCountdowns, 1000);
+
+  // ============================================================ HISTORY
+  let searchDebounce;
+  let historyRequest = 0;
+  async function requestHistory() {
+    viewErrors.delete("history");
+    try { await loadHistory(); }
+    catch (error) { if (error.code !== 403) viewErrors.set("history", error.message); }
+    showViewState("history");
+  }
+  $("histSearch").addEventListener("input", () => {
+    historyRequest++;
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => { hist.page = 1; requestHistory(); }, 350);
+  });
+  ["histServer", "histSource", "histDays", "histPageSize"].forEach((id) =>
+    $(id).addEventListener("change", () => { hist.page = 1; hist.size = Number($("histPageSize").value); requestHistory(); }));
+  $("histPrev").addEventListener("click", () => { if (hist.page > 1) { hist.page--; requestHistory(); } });
+  $("histNext").addEventListener("click", () => {
+    if (hist.page * hist.size < hist.total) { hist.page++; requestHistory(); }
+  });
+
+  async function loadHistory() {
+    const requestId = ++historyRequest;
+    const params = new URLSearchParams({
+      limit: hist.size,
+      offset: (hist.page - 1) * hist.size,
+    });
+    const q = $("histSearch").value.trim();
+    if (q) params.set("q", q);
+    if ($("histServer").value) params.set("server", $("histServer").value);
+    if ($("histSource").value) params.set("source", $("histSource").value);
+    if ($("histDays").value !== "0") params.set("days", $("histDays").value);
+
+    let data;
+    try { data = await api(`/api/history?${params}`); }
+    catch (error) { if (requestId !== historyRequest) return; throw error; }
+    if (requestId !== historyRequest) return;
+    const lastPage = Math.max(1, Math.ceil(data.total / hist.size));
+    if (hist.page > lastPage) { hist.page = lastPage; return loadHistory(); }
+    hist.total = data.total;
+    hist.rows = data.rows;
+    const rows = data.rows || [];
+    $("historyEmpty").style.display = rows.length ? "none" : "";
+    $("historyBody").innerHTML = rows.map((r) => `<tr>
+      <td class="td-num muted">${fmtDateTime(r.ts)}</td>
+      <td><b>${esc(r.player || "Unknown")}</b><div class="muted small">${esc(r.uid)}</div></td>
+      <td><span class="srv-chip">${esc(r.server)}</span></td>
+      <td class="td-num"><b class="${r.given > 0 ? "h-likes pos" : r.ok ? "h-likes zero" : "h-likes neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</b></td>
+      <td class="td-num muted">${fmt(r.likes_before)} → ${fmt(r.likes_after)}</td>
+      <td>${r.source === "job" ? `<span class="src-chip job">job${r.job_id ? " #" + r.job_id : ""}</span>` : '<span class="src-chip">manual</span>'}</td>
+      <td><div class="td-actions">
+        <button class="icon-btn" data-resend="${esc(r.uid)}|${esc(r.server)}" title="Send again" aria-label="Send again to ${esc(r.player || r.uid)}">${icon("refresh")}</button>
+        <button class="icon-btn" data-delhist="${Number(r.id)}" title="Delete record" aria-label="Delete record for ${esc(r.player || r.uid)}">${icon("trash")}</button>
+      </div></td>
+    </tr>`).join("");
+
+    const pages = Math.max(1, Math.ceil(hist.total / hist.size));
+    $("histPageInfo").textContent = hist.total
+      ? `page ${hist.page} / ${pages} · ${fmt(hist.total)} records` : "0 records";
+    $("histPrev").disabled = hist.page <= 1;
+    $("histNext").disabled = hist.page >= pages;
+  }
+
+  $("historyBody").addEventListener("click", async (e) => {
+    const resend = e.target.closest("[data-resend]");
+    if (resend) {
+      const [uid, server] = resend.dataset.resend.split("|");
+      go("send");
+      uidInput.value = uid;
+      setServer(server);
+      setUidError(null);
+      toast("UID filled — tap Send");
+      return;
+    }
+    const del = e.target.closest("[data-delhist]");
+    if (del) {
+      const id = del.dataset.delhist;
+      if (!(await confirmBox("Delete record?", "This history entry will be removed.", "Delete"))) return;
+      try { await api(`/api/history?id=${id}`, { method: "DELETE" }); toast("Deleted"); await requestHistory(); $("histSearch").focus(); }
+      catch (err) { if (err.code !== 403) toast(err.message); }
+    }
+  });
+
+  $("wipeHistory").addEventListener("click", async () => {
+    if (!(await confirmBox("Wipe all history?", "Every recorded like run will be permanently deleted. Jobs are kept.", "Wipe"))) return;
+    try { await api("/api/history?all=1", { method: "DELETE" }); toast("History wiped"); hist.page = 1; await requestHistory(); }
+    catch (err) { if (err.code !== 403) toast(err.message); }
+  });
+
+  // ============================================================ ACCOUNTS
+  $("accRefresh").addEventListener("click", () => triggerRefresh(false));
+  $("accForce").addEventListener("click", () => triggerRefresh(true));
+
+  async function loadAccounts() {
+    const data = await api("/api/accounts");
+    const t = data.tokens;
+    const ready = Math.max(0, t.valid - t.expiring_soon);
+    $("tokenSummary").textContent = t.cached ? `${fmt(t.valid)} valid, including ${fmt(t.expiring_soon)} expiring soon · ${fmt(t.expired)} expired` : "No tokens cached yet";
+    const total = Math.max(1, t.cached);
+    const segs = [
+      ["m-valid", ready, "Ready >1h"],
+      ["m-expiring", t.expiring_soon, "Expiring <1h"],
+      ["m-expired", t.expired, "Expired"],
+    ];
+    $("tokenMeter").innerHTML = segs.map(([cls, val]) =>
+      `<span class="${cls}" style="width:${(val / total) * 100}%"></span>`).join("");
+    $("tokenLegend").innerHTML = segs.map(([cls, val, label]) =>
+      `<span><i class="${cls}"></i>${label}: <b>${fmt(val)}</b></span>`).join("");
+
+    $("accountGrid").innerHTML = (data.groups || []).map((g) => {
+      const cov = pct(g.tokens_valid, Math.max(1, g.accounts));
+      return `<div class="account-card ${g.exists ? "" : "missing"}">
+        <div class="job-top">
+          <div>
+            <div class="job-name">${esc(g.label)}</div>
+            <div class="account-file">${esc(g.file)}</div>
+          </div>
+          ${g.exists ? "" : '<span class="badge warn">file missing</span>'}
+        </div>
+        <div class="account-nums">
+          <div class="stat-box"><p class="stat-label">Accounts</p><p class="stat-value">${fmt(g.accounts)}</p></div>
+          <div class="stat-box"><p class="stat-label">Tokens ready</p><p class="stat-value">${fmt(g.tokens_valid)}</p></div>
+        </div>
+        <div class="meter"><span class="m-valid" style="width:${cov}%"></span><span class="m-missing" style="width:${100 - cov}%"></span></div>
+        <div class="meter-legend"><span><i class="m-valid"></i>${cov}% covered</span><span><i class="m-missing"></i>${fmt(g.tokens_missing)} missing</span></div>
+        <div class="job-meta">${g.servers.map((s) => `<span class="srv-chip">${esc(s)}</span>`).join("")}</div>
+      </div>`;
+    }).join("");
+  }
+
+  // ============================================================ LOGS
+  function setLogsLive(live) {
+    logsAuto = live;
+    $("logAuto").innerHTML = `${icon(live ? "pause" : "play")} ${live ? "Pause" : "Resume live"}`;
+    $("logAuto").setAttribute("aria-pressed", String(live));
+  }
+  $("logAuto").addEventListener("click", () => {
+    setLogsLive(!logsAuto);
+    if (logsAuto) loadView("logs");
+  });
+  $("logLevel").addEventListener("change", renderLogs);
+  $("logClear").addEventListener("click", () => {
+    setLogsLive(false);
+    logBuffer = [];
+    renderLogs();
+    toast("View cleared and paused. Server logs are unchanged.");
+  });
+  let logBuffer = [];
+
+  async function loadLogs() {
+    if (!logsAuto) return;
+    const data = await api("/api/logs?limit=200");
+    if (!logsAuto) return;
+    logBuffer = data.logs || [];
+    renderLogs();
+  }
+
+  function renderLogs() {
+    const level = $("logLevel").value;
+    const rows = level ? logBuffer.filter((l) => l.level === level) : logBuffer;
+    $("logsEmpty").style.display = rows.length ? "none" : "";
+    $("logsEmpty").textContent = logsAuto ? "No log events match this view." : "Live updates paused. Resume to load server logs.";
+    $("logList").innerHTML = rows.map((l) => `<li class="${esc(l.level)}">
+      <span class="log-time">${new Date(l.ts * 1000).toLocaleTimeString()}</span>
+      <span class="log-src">${esc(l.src || "app")}</span>
+      <span class="log-msg">${esc(l.msg)}</span>
+    </li>`).join("");
+  }
+
+  // ============================================================ SETTINGS
+  function renderKeyDisplay() {
+    $("apiKeyDisplay").textContent = keyRevealed ? API_KEY : "•".repeat(Math.max(6, API_KEY.length));
+    $("keyReveal").setAttribute("aria-label", keyRevealed ? "Hide API key" : "Show API key");
+    $("keyReveal").setAttribute("aria-pressed", String(keyRevealed));
+  }
+  $("keyReveal").addEventListener("click", () => { keyRevealed = !keyRevealed; renderKeyDisplay(); });
+  $("keyCopy").addEventListener("click", () => copy(API_KEY, "API key copied"));
+  $("copyExample").addEventListener("click", () => copy($("exampleUrl").textContent, "URL copied"));
+
+  async function loadSettings() {
+    $("baseUrl").textContent = BASE_URL;
+    renderKeyDisplay();
+    const s = await api("/api/status");
+    applyStatus(s);
+    $("dailyLimit").textContent = `${fmt(s.daily_limit)} / day / IP`;
+    $("aboutVersion").textContent = `v${s.version}`;
+    $("aboutScheduler").textContent = s.scheduler.started ? "running" : "stopped";
+  }
+
+  $("dzClearCache").addEventListener("click", async () => {
+    if (!(await confirmBox("Clear like cache?", "Accounts will be able to like the same players again.", "Clear"))) return;
+    try { await api("/api/clear-cache", { method: "POST" }); toast("Like cache cleared"); }
+    catch (e) { if (e.code !== 403) toast(e.message); }
+  });
+  $("dzResetQuotas").addEventListener("click", async () => {
+    if (!(await confirmBox("Reset IP quotas?", "All per-IP daily counters go back to zero.", "Reset"))) return;
+    try { await api("/api/reset-quotas", { method: "POST" }); toast("Quotas reset"); }
+    catch (e) { if (e.code !== 403) toast(e.message); }
+  });
+  $("dzWipeHistory").addEventListener("click", () => $("wipeHistory").click());
+
+  // ============================================================ polling
+  let pollTick = 0;
+  setInterval(() => {
+    if (document.hidden || gateOpen) return;
+    pollTick++;
+    if (currentView === "dashboard" && pollTick % 3 === 0) loadView();
+    if (currentView === "jobs" && pollTick % 4 === 0) loadView();
+    if (currentView === "logs") loadView();
+    if (currentView === "accounts" && pollTick % 12 === 0) loadView();
+    if (pollTick % 6 === 0) refreshStatus();
+  }, 5000);
+
+  // offline indicator
+  window.addEventListener("online", () => { refreshStatus(); loadView(); });
+  window.addEventListener("offline", () => setPill(false, "Offline"));
+
+  // ------------------------------------------------------------ boot
+  updateKeyDependent();
+  $("pageTitle").tabIndex = -1;
+  setKind("interval");
+  setLogsLive(true);
+  if (!API_KEY) openGate();
+  activateView(routeFromHash());
+  if (currentView !== "dashboard" && currentView !== "settings") refreshStatus();
+})();
