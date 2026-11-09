@@ -504,7 +504,7 @@
     txt.append(el("p", "status-sub", `UID ${uid} · ${server} server`));
     body.append(txt);
     const bar = el("div", "bar"); bar.append(el("span"));
-    card.append(body, bar, el("p", "note", "Keep this page open. It can take up to a minute."));
+    card.append(body, bar, el("p", "note", "Keep this page open. Sending can take a minute or two."));
     output.replaceChildren(card);
   }
 
@@ -548,7 +548,7 @@
     stats.append(stat("Before", d.LikesbeforeCommand), arrow, stat("After", d.LikesafterCommand));
     card.append(stats);
 
-    if (!ok) card.append(el("p", "note", "No new likes — our accounts have likely already liked this player today. Try again after the daily reset, or clear the like cache from Settings."));
+    if (!ok) card.append(el("p", "note", "No new likes — this player has likely already received likes today. Try again after the daily reset, or clear the like cache from Settings."));
 
     const m = /(\d+)\s*\/\s*(\d+)/.exec(d.remains || "");
     if (m) {
@@ -944,11 +944,14 @@
       const wrap = document.querySelector(`[data-logs="${jobId}"]`);
       if (!body || !wrap) return;
       wrap.hidden = !expandedJobs.has(jobId);
-      body.innerHTML = (data.logs || []).length ? `<ul class="loglist">${data.logs.map((l) => `
+      body.innerHTML = (data.logs || []).length ? `<ul class="loglist">${data.logs.map((l) => {
+        const detail = /(^|\s)(external|local)=/.test(l.detail || "") ? "" : (l.detail || "");
+        return `
           <li class="${l.ok ? "ok" : "error"}">
             <span class="log-time">${fmtDateTime(l.ts)}</span>
-            <span class="log-msg">${l.ok ? `+${fmt(l.given)} likes` : "Failed"} · ${esc(l.duration_s)}s · ${esc(l.detail || "")}</span>
-          </li>`).join("")}</ul>` : '<p class="empty">No runs logged yet.</p>';
+            <span class="log-msg">${l.ok ? `+${fmt(l.given)} likes` : "Failed"} · ${esc(l.duration_s)}s${detail ? ` · ${esc(detail)}` : ""}</span>
+          </li>`;
+      }).join("")}</ul>` : '<p class="empty">No runs logged yet.</p>';
     } catch (error) {
       const body = document.querySelector(`[data-logbody="${jobId}"]`);
       if (body) body.textContent = error.message || "Unable to load run history.";

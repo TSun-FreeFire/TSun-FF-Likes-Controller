@@ -34,6 +34,17 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 load_dotenv()
 API_KEY = os.getenv("API_KEY", "1234")
 
+# External like service. Credentials stay server-side in .env and are never
+# sent to the browser.
+LIKE_API_URL = os.getenv("LIKE_API_URL", "")
+LIKE_API_KEY = os.getenv("LIKE_API_KEY", "").strip()
+LIKE_API_CLIENT_ID = os.getenv("LIKE_API_CLIENT_ID", "").strip()
+LIKE_API_REQUEST_TYPE = os.getenv("LIKE_API_REQUEST_TYPE", "")
+LIKE_API_USER_AGENT = os.getenv("LIKE_API_USER_AGENT", "")
+LIKE_API_TIMEOUT = 45
+# More than this many likes from the external API means we do not use our accounts.
+LIKE_API_SKIP_THRESHOLD = 210
+
 APP_VERSION = "3.0.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 SERVER_GROUPS = [
@@ -565,15 +576,190 @@ def like_url_for(server_name):
     return "https://clientbp.ppmainecoonghj.com/LikeProfile"
 
 
+async def _request_external_likes(uid, server_name):
+    if not LIKE_API_KEY or not LIKE_API_CLIENT_ID:
+        return None, "external like API is not configured"
+    headers = {
+        "X-API-KEY": LIKE_API_KEY,
+        "X-CLIENT-ID": LIKE_API_CLIENT_ID,
+        "X-REQUEST-TYPE": LIKE_API_REQUEST_TYPE,
+        "User-Agent": LIKE_API_USER_AGENT,
+    }
+    timeout = aiohttp.ClientTimeout(total=LIKE_API_TIMEOUT)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                LIKE_API_URL,
+                params={"uid": str(uid), "region": str(server_name)},
+                headers=headers,
+            ) as response:
+                if response.status != 200:
+                    return None, f"external API returned HTTP {response.status}"
+                try:
+                    payload = await response.json(content_type=None)
+                except Exception:
+                    return None, "external API returned invalid JSON"
+    except asyncio.TimeoutError:
+        return None, "external API timed out"
+    except aiohttp.ClientError as exc:
+        return None, f"external API network error: {type(exc).__name__}"
+    return _parse_external_likes(payload)
+
+
+def _parse_external_likes(payload):
+    if not isinstance(payload, dict):
+        return None, "external API returned invalid payload"
+    try:
+        status = int(payload.get("status") or 0)
+    except (TypeError, ValueError):
+        status = 0
+    if status != 1:
+        message = str(payload.get("message") or "external API did not accept the request")
+        return None, message[:200]
+    likes = payload.get("likes")
+    if not isinstance(likes, dict):
+        return None, "external API response has no likes"
+    try:
+        added = int(likes.get("added_by_api") or 0)
+        before = int(likes.get("before") or 0)
+        after = int(likes.get("after") if likes.get("after") is not None else before + added)
+    except (TypeError, ValueError):
+        return None, "external API returned invalid like counts"
+    if added < 0:
+        return None, "external API returned invalid like counts"
+    player = payload.get("player") if isinstance(payload.get("player"), dict) else {}
+    return {
+        "added": added,
+        "before": before,
+        "after": after,
+        "message": str(payload.get("message") or "")[:200],
+        "player": {
+            "uid": str(player.get("uid") or "") or None,
+            "region": str(player.get("region") or "").upper() or None,
+            "nickname": str(player.get("nickname") or "") or None,
+        },
+    }, None
+
+
+def fetch_external_likes(uid, server_name):
+    try:
+        return asyncio.run(_request_external_likes(uid, server_name))
+    except Exception as exc:
+        return None, f"external API error: {exc}"
+
+
+def _like_detail(external, external_error, local_given, local_state, total):
+    external_part = f"external={external['added']}" if external else "external=error"
+    local_part = {
+        "used": f"local={int(local_given)}",
+        "skipped": "local=skipped",
+        "failed": "local=failed",
+        "not_needed": "local=not_needed",
+    }.get(local_state, "local=not_needed")
+    detail = f"{external_part} {local_part} total={int(total)}"
+    if external_error:
+        detail += f" ({str(external_error)[:120]})"
+    return detail[:500]
+
+
+def _like_payload(player_id, player_name, before, after, total, external,
+                  external_error, local, detail):
+    external_added = int(external.get("added") or 0) if external else 0
+    local_given = int(local.get("given") or 0)
+    return {
+        "LikesGivenByAPI": int(total),
+        "LikesGivenByExternalAPI": external_added,
+        "LikesGivenByLocalAccounts": local_given,
+        "LikesafterCommand": int(after),
+        "LikesbeforeCommand": int(before),
+        "PlayerNickname": player_name,
+        "UID": player_id,
+        "status": 1 if total != 0 else 2,
+        "developer": "TSun Studio",
+        "detail": detail,
+        "external_api": {
+            "used": external is not None,
+            "added": external_added,
+            "before": int(external.get("before") or 0) if external else None,
+            "after": int(external.get("after") or 0) if external else None,
+            "message": external.get("message") if external else None,
+            "error": external_error,
+            "threshold": LIKE_API_SKIP_THRESHOLD,
+            "skipped_local": bool(external and external_added > LIKE_API_SKIP_THRESHOLD),
+        },
+        "local_accounts": local,
+        "likes": {
+            "before": int(before),
+            "after": int(after),
+            "added_by_api": int(total),
+            "added_by_external_api": external_added,
+            "added_by_local_accounts": local_given,
+        },
+    }
+
+
+def _finish_with_external_only(uid, server_name, source, job_id, ip, external,
+                               local_state, local_error=None):
+    player = external.get("player") or {}
+    player_uid = player.get("uid") or uid
+    try:
+        player_uid = int(player_uid)
+    except (TypeError, ValueError):
+        pass
+    server = player.get("region") or server_name
+    player_name = player.get("nickname") or "Unknown player"
+    total = int(external.get("added") or 0)
+    before = int(external.get("before") or 0)
+    after = int(external.get("after") if external.get("after") is not None else before + total)
+    local = {"used": False, "given": 0}
+    if local_state == "skipped":
+        local.update({
+            "skipped": True,
+            "reason": f"external API added more than {LIKE_API_SKIP_THRESHOLD} likes",
+        })
+    if local_error:
+        local["error"] = local_error
+    detail = _like_detail(external, None, 0, local_state, total)
+    if local_error:
+        detail = (detail + f" ({local_error[:120]})")[:500]
+    store.record_history(
+        uid=str(player_uid), server=server, player=player_name,
+        likes_before=before, likes_after=after, given=total,
+        ok=1, source=source, job_id=job_id, ip=ip, detail=detail,
+    )
+    log_event(
+        f"{source} like {player_name} ({player_uid}/{server}): +{total} likes",
+        "ok" if total > 0 else "warn",
+    )
+    return True, _like_payload(
+        player_uid, player_name, before, after, total, external, None, local, detail,
+    )
+
+
 def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
     """Full like pipeline shared by the /like route and cron jobs.
 
-    Returns (ok, data). Always records an entry in history.
+    The external service runs first. Our accounts are only used when it adds
+    LIKE_API_SKIP_THRESHOLD likes or fewer. Always records an entry in history.
     """
+    external, external_error = fetch_external_likes(uid, server_name)
+    external_added = int(external.get("added") or 0) if external else 0
+    external_error = (str(external_error).strip() if external_error else None)
+
+    if external and external_added > LIKE_API_SKIP_THRESHOLD:
+        return _finish_with_external_only(
+            uid, server_name, source, job_id, ip, external, "skipped",
+        )
+
     accounts = load_accounts(server_name)
     if not accounts:
         accounts = load_accounts("PK")
     if not accounts:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed",
+                f"No accounts found for server {server_name}",
+            )
         store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
                              ip=ip, detail=f"No accounts found for server {server_name}")
         return False, {"error": f"No accounts found for server {server_name}", "status": 0}
@@ -592,6 +778,11 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
         check_token = get_any_token()
 
     if not check_token:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed",
+                "Token cache not ready",
+            )
         store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
                              ip=ip, detail="Token cache not ready")
         return False, {"error": "Token cache not ready - retry in a moment", "status": 0}
@@ -600,6 +791,11 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
 
     before = get_player_info(encrypted_uid, server_name, check_token)
     if before is None:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed",
+                "Invalid UID or server",
+            )
         store.record_history(uid, server_name, ok=0, source=source, job_id=job_id,
                              ip=ip, detail="Invalid UID or server")
         return False, {"error": "Invalid UID or server", "status": 0}
@@ -608,6 +804,11 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
         before_data = json.loads(MessageToJson(before))
         before_like = int(before_data['AccountInfo'].get('Likes', 0))
     except Exception:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed",
+                "Data parsing failed (before)",
+            )
         store.record_history(uid, server_name, likes_before=0, ok=0, source=source,
                              job_id=job_id, ip=ip, detail="Data parsing failed (before)")
         return False, {"error": "Data parsing failed", "status": 0}
@@ -616,6 +817,11 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
 
     after = get_player_info(encrypted_uid, server_name, check_token)
     if after is None:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed",
+                "Could not verify likes after command",
+            )
         store.record_history(uid, server_name, likes_before=before_like, ok=0, source=source,
                              job_id=job_id, ip=ip, detail="Could not verify likes after command")
         return False, {"error": "Could not verify likes after command", "status": 0}
@@ -626,30 +832,40 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
         player_id = int(after_data['AccountInfo']['UID'])
         player_name = str(after_data['AccountInfo']['PlayerNickname'])
 
-        like_given = after_like - before_like
-        status = 1 if like_given != 0 else 2
+        local_given = after_like - before_like
+        total_given = external_added + local_given
+        total_before = int(external.get("before") or 0) if external else before_like
+        detail = _like_detail(external, external_error, local_given, "used", total_given)
+        local = {
+            "used": True,
+            "given": local_given,
+            "before": before_like,
+            "after": after_like,
+            "success": int(result.get("success") or 0),
+            "failed": int(result.get("failed") or 0),
+            "already_liked": int(result.get("already_liked") or 0),
+            "fresh_used": int(result.get("fresh_used") or 0),
+        }
 
         store.record_history(
             uid=str(player_id), server=server_name, player=player_name,
-            likes_before=before_like, likes_after=after_like, given=like_given,
-            ok=1, source=source, job_id=job_id, ip=ip,
-            detail=f"sent={result.get('fresh_used', 0)} already={result.get('already_liked', 0)}",
+            likes_before=total_before, likes_after=after_like, given=total_given,
+            ok=1, source=source, job_id=job_id, ip=ip, detail=detail,
         )
         log_event(
             f"{source} like {player_name} ({player_id}/{server_name}): "
-            f"+{like_given} ({before_like} → {after_like})",
-            "ok" if like_given > 0 else "warn",
+            f"+{total_given} ({total_before} → {after_like})",
+            "ok" if total_given > 0 else "warn",
         )
-        return True, {
-            "LikesGivenByAPI": like_given,
-            "LikesafterCommand": after_like,
-            "LikesbeforeCommand": before_like,
-            "PlayerNickname": player_name,
-            "UID": player_id,
-            "status": status,
-            "developer": "TSun Studio",
-        }
+        return True, _like_payload(
+            player_id, player_name, total_before, after_like, total_given,
+            external, external_error, local, detail,
+        )
     except Exception as e:
+        if external:
+            return _finish_with_external_only(
+                uid, server_name, source, job_id, ip, external, "failed", str(e),
+            )
         store.record_history(uid, server_name, likes_before=before_like, ok=0,
                              source=source, job_id=job_id, ip=ip, detail=f"error: {e}")
         return False, {"error": str(e), "status": 0}

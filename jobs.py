@@ -66,7 +66,9 @@ def _execute_job(job, manual=False):
         store.mark_job_finished(job_id, ok, given)
         store.add_job_log(
             job_id, ok, given, duration,
-            (data or {}).get("error") or f"{job['server']} · UID {job['uid']}",
+            (data or {}).get("error")
+            or (data or {}).get("detail")
+            or f"{job['server']} · UID {job['uid']}",
         )
 
         refreshed = store.get_job(job_id) or {}
