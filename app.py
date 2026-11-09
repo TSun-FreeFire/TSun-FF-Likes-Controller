@@ -714,7 +714,7 @@ api = Blueprint("api", __name__, url_prefix="/api")
 
 _REFRESH_BUSY = False
 _REFRESH_BUSY_LOCK = threading.Lock()
-_DAILY_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_DAILY_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 _UID_RE = re.compile(r"^\d{5,15}$")
 
 
@@ -907,7 +907,7 @@ def _validate_job_payload(data, partial=False):
     if "daily_time" in data or not partial:
         daily = str(data.get("daily_time", "09:00")).strip()
         if not _DAILY_TIME_RE.match(daily):
-            return None, (jsonify({"error": "daily_time must be HH:MM (24h)"}), 400)
+            return None, (jsonify({"error": "daily_time must be HH:MM or HH:MM:SS (24h)"}), 400)
         fields["daily_time"] = daily
     if "max_runs" in data:
         try:

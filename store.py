@@ -14,7 +14,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 _LOCK = threading.RLock()
 _CONN = None
-_DAILY_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_DAILY_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 
 
 def init():
@@ -168,8 +168,9 @@ def compute_next_run(kind, interval_minutes, daily_time, from_ts=None):
         match = _DAILY_RE.match(str(daily_time or "09:00").strip())
         hour = int(match.group(1)) if match else 9
         minute = int(match.group(2)) if match else 0
+        second = int(match.group(3) or 0) if match else 0
         now = datetime.now()
-        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        candidate = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
         if candidate.timestamp() <= base + 30:
             candidate += timedelta(days=1)
         return candidate.timestamp()
