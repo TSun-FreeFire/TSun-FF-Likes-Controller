@@ -57,10 +57,10 @@ Send likes to any Free Fire player by UID + server:
 GET /like?uid=123456789&server_name=PK&key=YOUR_API_KEY
 ```
 
-- No login from the target player needed — likes are sent from pooled **guest accounts**.
+- No login from the target player needed — likes are delivered by the server-side pipeline (external like service + pooled guest accounts).
 - Works for **PK, IND, BR, US, SAC, NA, BD, RU** servers.
 - Every run is recorded in history (likes before / after, given, success, source, IP).
-- A web dashboard at `/` shows status, stats, history, jobs, accounts, tokens and logs.
+- A web dashboard at `/` shows status, stats, analytics, history, jobs, accounts, tokens and logs.
 
 ## How it works
 
@@ -86,10 +86,10 @@ Flask (app.py, v3.0.0)
 
 | Area | What you get |
 | --- | --- |
-| **Likes** | `GET /like` — UID (5–15 digits) + server, API-key auth, 999 requests / IP / day |
-| **Dashboard** | HTML dashboard at `/` (`templates/index.html` + `static/css` + `static/js`) — status, stats, history, jobs, logs |
+| **Likes** | `GET /like` — UID (5–15 digits) + server, API-key auth, 999 successful sends / IP / day |
+| **Dashboard** | HTML dashboard at `/` (`templates/index.html` + `static/css` + `static/js`) — status, stats, analytics, history, jobs, accounts, logs |
 | **Jobs** | Scheduled like jobs — `interval` or `daily`, max runs, auto-disable, manual run, per-job logs |
-| **Analytics** | Overview, weekly / monthly periods, per-UID stats |
+| **Analytics** | Overview (today, calendar week, 15-day period, month, all-time), historical week / month drill-down, per-UID stats (Asia/Karachi timezone) |
 | **History** | Searchable, filterable, exportable, deletable run history |
 | **Tokens** | Background token worker, token health per server group, manual refresh |
 | **Ops** | Clear like-cache, reset IP quotas, live event logs |
@@ -117,17 +117,19 @@ python configure_supabase.py --help
 # 2. Add your guest account files (see Guest accounts)
 #    account_pk.txt, account_ind.txt, account_br.txt, account_bd.txt
 
-# 3. Run — default port 2061 (SERVER_PORT / PORT)
-python wsgi.py
+# 3. Run — local dev server on port 2061 (SERVER_PORT / PORT)
+python app.py
 # or
 gunicorn wsgi:app --bind 0.0.0.0:2061
 ```
 
 Open `http://localhost:2061/` — JSON status if you request JSON, dashboard HTML in a browser.
 
+`wsgi.py` is the WSGI entry point (`gunicorn wsgi:app`); running it directly starts Flask's debug server on its default port.
+
 ## Environment variables
 
-Copy `.env.example` to `.env`. All of these stay **server-side only** — they are never sent to the browser.
+Copy `.env.example` to `.env`. It covers the database and like-service settings — add the `API_KEY` line yourself (it is intentionally not in the template). All of these stay **server-side only** — they are never sent to the browser.
 
 ```env
 # Supabase Postgres — required. Must use the restricted
@@ -142,7 +144,7 @@ LIKE_API_CLIENT_ID=
 LIKE_API_REQUEST_TYPE=
 LIKE_API_USER_AGENT=
 
-# API key clients must send as ?key=… or X-API-Key header.
+# API key clients: ?key=… on every route; X-API-Key also works on /api/*.
 # Set a strong one — do not run in production on the code fallback.
 API_KEY=
 ```
@@ -159,14 +161,14 @@ Account files are **gitignored** (`account_*.txt` in `.gitignore`) — they are 
 # lines starting with # are ignored
 ```
 
-| File | Servers |
+| File | Used for likes on |
 | --- | --- |
-| `account_pk.txt` | PK, BD, RU (default fallback for other servers) |
-| `account_ind.txt` | IND (also fallback if no other file exists) |
+| `account_pk.txt` | PK, BD, RU and any other server (primary fallback) |
+| `account_ind.txt` | IND (also used when the selected file is missing) |
 | `account_br.txt` | BR, US, SAC, NA |
-| `account_bd.txt` | BD |
+| `account_bd.txt` | Tokens only — BD likes load accounts from `account_pk.txt` |
 
-If a server has no file, the loader falls back to `account_pk.txt`, then `account_ind.txt`. Tokens are cached in `temp_tokens.json` (also gitignored).
+If a server's file is missing, the loader tries `account_ind.txt`; if it still finds nothing, the like pipeline retries with `account_pk.txt`. All account files are read for token prefetch. Tokens are cached in `temp_tokens.json` (also gitignored).
 
 ## Deploy
 
@@ -191,7 +193,7 @@ Use 1 worker: the token worker and job scheduler are in-process daemon threads s
 
 Base URL is your deployment, e.g. `http://localhost:2061` or your Vercel URL.
 
-Auth for `/api/*` and `/like`: `?key=YOUR_API_KEY` query param **or** `X-API-Key` header. `GET /like` returns `403` for a wrong / missing key, `400` for missing UID / invalid server, `429` when the per-IP daily limit (999) is hit.
+Auth for `/api/*`: `?key=YOUR_API_KEY` query param **or** `X-API-Key` header. `GET /like` accepts the key as `?key=` only. `GET /like` returns `403` for a wrong / missing key, `400` for missing UID / invalid server, `429` when the per-IP daily limit (999 successful sends) is hit.
 
 ### Send likes
 
@@ -225,10 +227,10 @@ curl "http://localhost:2061/like?uid=123456789&server_name=PK&key=YOUR_API_KEY"
 | Method | Endpoint | Params |
 | --- | --- | --- |
 | `GET` | `/api/analytics` | Overview + periods |
-| `GET` | `/api/analytics/period?kind=week&key=2026-W45` | `kind=week\|month`, `key` = period key (e.g. `2026-W45`, `2026-11`) |
+| `GET` | `/api/analytics/period?kind=week&key=2026-11-09` | `kind=week\|month`; week key = Monday start date (`YYYY-MM-DD`), month key = `YYYY-MM` |
 | `GET` | `/api/analytics/uid?uid=…&server=PK` | Per-UID stats, optional `server` filter |
 | `GET` | `/api/history?limit=25&offset=0&q=…&server=PK&source=manual&days=7` | `limit` 1–200, `offset`, search `q`, `server`, `source`, `days` |
-| `DELETE` | `/api/history?id=123` | Delete one entry (omit `id` to clear all — careful) |
+| `DELETE` | `/api/history?id=123` | Delete one entry; pass `all=1` to clear everything (careful) |
 | `GET` | `/api/history/export` | Export history |
 
 ### Jobs
@@ -236,7 +238,7 @@ curl "http://localhost:2061/like?uid=123456789&server_name=PK&key=YOUR_API_KEY"
 | Method | Endpoint | Body / notes |
 | --- | --- | --- |
 | `GET` | `/api/jobs` | List jobs + running IDs + stats |
-| `POST` | `/api/jobs` | Create: `uid`, `server`, `name` (≤60 chars), `kind: interval\|daily`, `interval_minutes`, `daily_time` (`HH:MM`), `max_runs` |
+| `POST` | `/api/jobs` | Create: `uid`, `server`, `name` (≤60 chars), `kind: interval\|daily`, `interval_minutes` (1–4320), `daily_time` (`HH:MM` or `HH:MM:SS`, 24h), `max_runs` (0 = unlimited) |
 | `PATCH` | `/api/jobs/<id>` | Partial update of the same fields |
 | `DELETE` | `/api/jobs/<id>` | Delete job |
 | `POST` | `/api/jobs/<id>/run` | Run now (fire-and-forget) |
@@ -285,7 +287,7 @@ TSun-FF-Likes-Api/
 ├── like_pb2.py             # Protobuf: like request
 ├── like_count_pb2.py       # Protobuf: like count
 ├── uid_generator_pb2.py    # Protobuf: UID generation
-├── requirements.txt        # Flask[async], aiohttp, pycryptodome, protobuf, PyJWT, gunicorn, psycopg2
+├── requirements.txt        # Flask[async], requests, aiohttp, googleapis-common-protos, pycryptodome, protobuf, Werkzeug, PyJWT, python-dotenv, gunicorn, psycopg2-binary
 ├── .env.example            # Env template — copy to .env, never commit the real one
 ├── templates/index.html    # Dashboard
 ├── static/css/ static/js/  # Dashboard assets
