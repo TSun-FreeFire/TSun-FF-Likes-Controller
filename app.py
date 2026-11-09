@@ -1024,6 +1024,41 @@ def api_stats():
     return jsonify(stats)
 
 
+@api.route("/analytics")
+@require_key
+def api_analytics():
+    return jsonify({
+        "overview": store.analytics_overview(),
+        "periods": store.analytics_periods(),
+    })
+
+
+@api.route("/analytics/period")
+@require_key
+def api_analytics_period():
+    kind = (request.args.get("kind") or "month").strip().lower()
+    key = (request.args.get("key") or "").strip()
+    if kind not in ("week", "month"):
+        return jsonify({"error": "kind must be week or month"}), 400
+    if not key:
+        return jsonify({"error": "key is required"}), 400
+    try:
+        data = store.analytics_period(kind, key)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(data)
+
+
+@api.route("/analytics/uid")
+@require_key
+def api_analytics_uid():
+    uid = (request.args.get("uid") or "").strip()
+    server = (request.args.get("server") or "").strip().upper()
+    if not _UID_RE.match(uid):
+        return jsonify({"error": "A valid UID is required"}), 400
+    return jsonify(store.analytics_uid(uid, server or None))
+
+
 @api.route("/history")
 @require_key
 def api_history():

@@ -2,12 +2,19 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg2
 from psycopg2.extensions import parse_dsn
 from psycopg2.extras import Json, RealDictCursor
 from dotenv import load_dotenv
+
+try:
+    from zoneinfo import ZoneInfo
+    PK_TZ = ZoneInfo("Asia/Karachi")
+except Exception:  # Windows without tzdata; Pakistan has a fixed +05:00 offset.
+    PK_TZ = timezone(timedelta(hours=5), "PKT")
+PK_TZ_NAME = "Asia/Karachi"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
@@ -160,6 +167,373 @@ def history_stats():
         (midnight.timestamp(), week_ago, Json(windows)), fetch="one",
     )
     return result["stats"]
+
+
+def _day_start(day):
+    return datetime(day.year, day.month, day.day, tzinfo=PK_TZ)
+
+
+def _day_label(day):
+    return f"{day.strftime('%b')} {day.day}"
+
+
+def _range_label(start, end):
+    last = end - timedelta(days=1)
+    if start.year != last.year:
+        return f"{_day_label(start)}, {start.year} – {_day_label(last)}, {last.year}"
+    return f"{_day_label(start)} – {_day_label(last)}, {last.year}"
+
+
+def _week_start(day):
+    return day - timedelta(days=day.weekday())
+
+
+def _month_start(day):
+    return day.replace(day=1)
+
+
+def _shift_month(day, delta):
+    index = day.year * 12 + (day.month - 1) + delta
+    return day.replace(year=index // 12, month=index % 12 + 1, day=1)
+
+
+def _period15_bounds(day):
+    if day.day <= 15:
+        return day.replace(day=1), day.replace(day=16)
+    return day.replace(day=16), _shift_month(day, 1)
+
+
+def _current_periods(now=None):
+    current = now or datetime.now(PK_TZ)
+    today = current.date()
+    today_start = _day_start(today)
+    week_start = _day_start(_week_start(today))
+    p15_start, p15_end = _period15_bounds(today)
+    month_start = _day_start(_month_start(today))
+    return {
+        "today": (today_start, today_start + timedelta(days=1)),
+        "week": (week_start, week_start + timedelta(days=7)),
+        "period15": (_day_start(p15_start), _day_start(p15_end)),
+        "month": (month_start, _day_start(_shift_month(today, 1))),
+    }
+
+
+def _period_payload(start, end, likes, runs):
+    return {
+        "start": start.timestamp(),
+        "end": end.timestamp(),
+        "likes": int(likes or 0),
+        "runs": int(runs or 0),
+        "label": _range_label(start, end),
+    }
+
+
+def _to_int(value):
+    return int(value or 0)
+
+
+def analytics_overview(now=None):
+    periods = _current_periods(now)
+    starts = [periods[key][0].timestamp() for key in ("today", "week", "period15", "month")]
+    totals = query(
+        """SELECT
+               COUNT(*) FILTER (WHERE ok = 1) AS all_runs,
+               COALESCE(SUM(given) FILTER (WHERE ok = 1), 0) AS all_likes,
+               MIN(ts) FILTER (WHERE ok = 1) AS first_ts,
+               MAX(ts) FILTER (WHERE ok = 1) AS last_ts,
+               COUNT(*) FILTER (WHERE ok = 1 AND ts >= %s) AS today_runs,
+               COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today_likes,
+               COUNT(*) FILTER (WHERE ok = 1 AND ts >= %s) AS week_runs,
+               COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS week_likes,
+               COUNT(*) FILTER (WHERE ok = 1 AND ts >= %s) AS p15_runs,
+               COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS p15_likes,
+               COUNT(*) FILTER (WHERE ok = 1 AND ts >= %s) AS month_runs,
+               COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS month_likes
+           FROM tsun_controller.history""",
+        (starts[0], starts[0], starts[1], starts[1],
+         starts[2], starts[2], starts[3], starts[3]), fetch="one",
+    ) or {}
+    rows = query(
+        """SELECT uid, server,
+                  COALESCE((array_agg(player ORDER BY ts DESC, id DESC)
+                            FILTER (WHERE player IS NOT NULL))[1], '') AS player,
+                  COALESCE(SUM(given) FILTER (WHERE ts >= %s), 0) AS today,
+                  COALESCE(SUM(given) FILTER (WHERE ts >= %s), 0) AS week,
+                  COALESCE(SUM(given) FILTER (WHERE ts >= %s), 0) AS period15,
+                  COALESCE(SUM(given) FILTER (WHERE ts >= %s), 0) AS month,
+                  COALESCE(SUM(given), 0) AS all_time,
+                  COUNT(*) AS runs,
+                  MAX(ts) AS last_ts
+           FROM tsun_controller.history
+           WHERE ok = 1
+           GROUP BY uid, server
+           ORDER BY all_time DESC, uid, server""",
+        (starts[0], starts[1], starts[2], starts[3]), fetch="all",
+    ) or []
+    by_uid = [{
+        "uid": str(row["uid"]),
+        "server": row["server"],
+        "player": row["player"] or "",
+        "today": _to_int(row["today"]),
+        "week": _to_int(row["week"]),
+        "period15": _to_int(row["period15"]),
+        "month": _to_int(row["month"]),
+        "all_time": _to_int(row["all_time"]),
+        "runs": _to_int(row["runs"]),
+        "last_ts": row["last_ts"],
+    } for row in rows]
+    today_start, today_end = periods["today"]
+    week_start, week_end = periods["week"]
+    p15_start, p15_end = periods["period15"]
+    month_start, month_end = periods["month"]
+    return {
+        "timezone": PK_TZ_NAME,
+        "now": int(time.time()),
+        "today": _period_payload(today_start, today_end,
+                                 totals.get("today_likes"), totals.get("today_runs")),
+        "week": _period_payload(week_start, week_end,
+                                totals.get("week_likes"), totals.get("week_runs")),
+        "period15": _period_payload(p15_start, p15_end,
+                                    totals.get("p15_likes"), totals.get("p15_runs")),
+        "month": _period_payload(month_start, month_end,
+                                 totals.get("month_likes"), totals.get("month_runs")),
+        "all_time": {
+            "likes": _to_int(totals.get("all_likes")),
+            "runs": _to_int(totals.get("all_runs")),
+            "first_ts": totals.get("first_ts"),
+            "last_ts": totals.get("last_ts"),
+        },
+        "by_uid": by_uid,
+    }
+
+
+def analytics_periods(weeks=16, months=18, now=None):
+    current = now or datetime.now(PK_TZ)
+    today = current.date()
+    week_start = _week_start(today)
+    month_start = _month_start(today)
+    windows = []
+    for index in range(max(1, int(weeks))):
+        start = _day_start(week_start - timedelta(days=7 * index))
+        end = start + timedelta(days=7)
+        windows.append({
+            "kind": "week", "key": start.date().isoformat(),
+            "label": _range_label(start, end), "start_ts": start.timestamp(),
+            "end_ts": end.timestamp(), "current": index == 0,
+        })
+    for index in range(max(1, int(months))):
+        start = _day_start(_shift_month(month_start, -index))
+        end = _day_start(_shift_month(month_start, -index + 1))
+        windows.append({
+            "kind": "month", "key": start.date().strftime("%Y-%m"),
+            "label": start.strftime("%B %Y"), "start_ts": start.timestamp(),
+            "end_ts": end.timestamp(), "current": index == 0,
+        })
+    payload = query(
+        """WITH windows AS (
+               SELECT * FROM jsonb_to_recordset(%s::jsonb)
+               AS w(kind text, key text, label text, start_ts double precision,
+                    end_ts double precision, current boolean)
+           ), sums AS (
+               SELECT w.kind, w.key, w.label, w.start_ts, w.end_ts, w.current,
+                      COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                      COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
+               FROM windows w
+               LEFT JOIN tsun_controller.history h
+                   ON h.ts >= w.start_ts AND h.ts < w.end_ts
+               GROUP BY w.kind, w.key, w.label, w.start_ts, w.end_ts, w.current
+           )
+           SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                            FROM sums s WHERE kind = 'week'), '[]'::jsonb) AS weeks,
+                  COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                            FROM sums s WHERE kind = 'month'), '[]'::jsonb) AS months""",
+        (Json(windows),), fetch="one",
+    ) or {}
+    def clean(items):
+        return [{
+            "kind": item["kind"],
+            "key": item["key"],
+            "label": item["label"],
+            "start": item["start_ts"],
+            "end": item["end_ts"],
+            "current": bool(item["current"]),
+            "likes": _to_int(item["likes"]),
+            "runs": _to_int(item["runs"]),
+        } for item in items or []]
+    return {"weeks": clean(payload.get("weeks")), "months": clean(payload.get("months"))}
+
+
+def _period_bounds(kind, key):
+    if kind == "week":
+        try:
+            day = datetime.strptime(str(key), "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("week key must use YYYY-MM-DD")
+        start_day = _week_start(day)
+        return start_day, start_day + timedelta(days=7), start_day.isoformat()
+    if kind == "month":
+        try:
+            day = datetime.strptime(str(key), "%Y-%m").date()
+        except ValueError:
+            raise ValueError("month key must use YYYY-MM")
+        start_day = _month_start(day)
+        return start_day, _shift_month(start_day, 1), start_day.strftime("%Y-%m")
+    raise ValueError("kind must be week or month")
+
+
+def analytics_period(kind, key):
+    start_day, end_day, normalized_key = _period_bounds(kind, key)
+    start = _day_start(start_day)
+    end = _day_start(end_day)
+    label = start.strftime("%B %Y") if kind == "month" else _range_label(start, end)
+    totals = query(
+        """SELECT COUNT(*) FILTER (WHERE ok = 1) AS runs,
+                  COALESCE(SUM(given) FILTER (WHERE ok = 1), 0) AS likes,
+                  COUNT(DISTINCT uid) FILTER (WHERE ok = 1) AS players
+           FROM tsun_controller.history
+           WHERE ts >= %s AND ts < %s""",
+        (start.timestamp(), end.timestamp()), fetch="one",
+    ) or {}
+    days = []
+    cursor = start_day
+    while cursor < end_day:
+        day_start = _day_start(cursor)
+        days.append({
+            "day": cursor.isoformat(),
+            "start_ts": day_start.timestamp(),
+            "end_ts": (day_start + timedelta(days=1)).timestamp(),
+        })
+        cursor += timedelta(days=1)
+    payload = query(
+        """WITH windows AS (
+               SELECT * FROM jsonb_to_recordset(%s::jsonb)
+               AS w(day text, start_ts double precision, end_ts double precision)
+           ), daily AS (
+               SELECT w.day, w.start_ts,
+                      COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                      COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
+               FROM windows w
+               LEFT JOIN tsun_controller.history h
+                   ON h.ts >= w.start_ts AND h.ts < w.end_ts
+               GROUP BY w.day, w.start_ts
+           )
+           SELECT COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY start_ts)
+                            FROM daily d), '[]'::jsonb) AS days""",
+        (Json(days),), fetch="one",
+    ) or {}
+    rows = query(
+        """SELECT uid, server,
+                  COALESCE((array_agg(player ORDER BY ts DESC, id DESC)
+                            FILTER (WHERE player IS NOT NULL))[1], '') AS player,
+                  COUNT(*) AS runs,
+                  COALESCE(SUM(given), 0) AS likes,
+                  MAX(ts) AS last_ts
+           FROM tsun_controller.history
+           WHERE ok = 1 AND ts >= %s AND ts < %s
+           GROUP BY uid, server
+           ORDER BY likes DESC, uid, server""",
+        (start.timestamp(), end.timestamp()), fetch="all",
+    ) or []
+    return {
+        "kind": kind,
+        "key": normalized_key,
+        "label": label,
+        "start": start.timestamp(),
+        "end": end.timestamp(),
+        "likes": _to_int(totals.get("likes")),
+        "runs": _to_int(totals.get("runs")),
+        "players": _to_int(totals.get("players")),
+        "daily": [{
+            "day": item["day"],
+            "likes": _to_int(item["likes"]),
+            "runs": _to_int(item["runs"]),
+        } for item in payload.get("days") or []],
+        "by_uid": [{
+            "uid": str(row["uid"]),
+            "server": row["server"],
+            "player": row["player"] or "",
+            "likes": _to_int(row["likes"]),
+            "runs": _to_int(row["runs"]),
+            "last_ts": row["last_ts"],
+        } for row in rows],
+    }
+
+
+def analytics_uid(uid, server=None, months=12, now=None):
+    periods = _current_periods(now)
+    starts = [periods[key][0].timestamp() for key in ("today", "week", "period15", "month")]
+    clause = "uid = %s"
+    args = [str(uid)]
+    if server:
+        clause += " AND server = %s"
+        args.append(str(server))
+    totals = query(
+        f"""SELECT COUNT(*) FILTER (WHERE ok = 1) AS all_runs,
+                   COALESCE(SUM(given) FILTER (WHERE ok = 1), 0) AS all_likes,
+                   MIN(ts) FILTER (WHERE ok = 1) AS first_ts,
+                   MAX(ts) FILTER (WHERE ok = 1) AS last_ts,
+                   COALESCE((array_agg(player ORDER BY ts DESC, id DESC)
+                             FILTER (WHERE player IS NOT NULL))[1], '') AS player,
+                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today,
+                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS week,
+                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS period15,
+                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS month
+            FROM tsun_controller.history
+            WHERE {clause}""",
+        (starts[0], starts[1], starts[2], starts[3]) + tuple(args), fetch="one",
+    ) or {}
+    month_start = _month_start((now or datetime.now(PK_TZ)).date())
+    join_clause = "h.uid = %s"
+    join_args = [str(uid)]
+    if server:
+        join_clause += " AND h.server = %s"
+        join_args.append(str(server))
+    windows = []
+    for index in range(max(1, int(months))):
+        start = _day_start(_shift_month(month_start, -index))
+        end = _day_start(_shift_month(month_start, -index + 1))
+        windows.append({
+            "key": start.date().strftime("%Y-%m"), "label": start.strftime("%B %Y"),
+            "start_ts": start.timestamp(), "end_ts": end.timestamp(),
+        })
+    payload = query(
+        f"""WITH windows AS (
+                SELECT * FROM jsonb_to_recordset(%s::jsonb)
+                AS w(key text, label text, start_ts double precision, end_ts double precision)
+            ), sums AS (
+                SELECT w.key, w.label, w.start_ts, w.end_ts,
+                       COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                       COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
+                FROM windows w
+                LEFT JOIN tsun_controller.history h
+                    ON h.ts >= w.start_ts AND h.ts < w.end_ts AND {join_clause}
+                GROUP BY w.key, w.label, w.start_ts, w.end_ts
+            )
+            SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                             FROM sums s), '[]'::jsonb) AS months""",
+        (Json(windows),) + tuple(join_args), fetch="one",
+    ) or {}
+    return {
+        "uid": str(uid),
+        "server": server or None,
+        "player": totals.get("player") or "",
+        "today": _to_int(totals.get("today")),
+        "week": _to_int(totals.get("week")),
+        "period15": _to_int(totals.get("period15")),
+        "month": _to_int(totals.get("month")),
+        "all_time": _to_int(totals.get("all_likes")),
+        "runs": _to_int(totals.get("all_runs")),
+        "first_ts": totals.get("first_ts"),
+        "last_ts": totals.get("last_ts"),
+        "months": [{
+            "key": item["key"],
+            "label": item["label"],
+            "start": item["start_ts"],
+            "end": item["end_ts"],
+            "likes": _to_int(item["likes"]),
+            "runs": _to_int(item["runs"]),
+        } for item in payload.get("months") or []],
+    }
 
 
 def compute_next_run(kind, interval_minutes, daily_time, from_ts=None):

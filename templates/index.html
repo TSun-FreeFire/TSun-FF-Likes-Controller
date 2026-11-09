@@ -46,6 +46,7 @@
   <a class="tab" data-view="send" href="#/send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-7-7-4 18-7ZM10 14 21 3"/></svg><span>Send likes</span></a>
   <a class="tab" data-view="jobs" href="#/jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Cron jobs</span><em class="tab-badge" id="jobsBadge" hidden></em></a>
   <a class="tab" data-view="history" href="#/history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg><span>History</span></a>
+  <a class="tab" data-view="analytics" href="#/analytics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Analytics</span></a>
   <a class="tab" data-view="accounts" href="#/accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5M17 5a3.5 3.5 0 0 1 0 7M17 15c2.3.5 4 2.2 4.5 5"/></svg><span>Accounts</span></a>
   <a class="tab" data-view="logs" href="#/logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 6 7-6 7M12 19h8"/></svg><span>Live logs</span></a>
   <a class="tab" data-view="settings" href="#/settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></a>
@@ -338,6 +339,113 @@
           <option>10</option><option selected>25</option><option>50</option><option>100</option>
         </select>
       </div>
+    </div>
+  </section>
+
+  <!-- =============================== ANALYTICS ============================= -->
+  <section class="view" id="view-analytics" hidden>
+    <div class="view-head">
+      <div>
+        <h1>Likes analytics</h1>
+        <p class="lede">Calendar-based totals in Pakistan time (Asia/Karachi). Weeks start on Monday and months follow the calendar.</p>
+      </div>
+      <span class="muted small" id="anUpdated">—</span>
+    </div>
+
+    <div class="stat-grid an-stats" id="anCards">
+      <div class="stat-card">
+        <p class="stat-label">Today <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></p>
+        <p class="stat-value accent" id="anToday">—</p>
+        <p class="stat-sub" id="anTodaySub">—</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">This week <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/></svg></p>
+        <p class="stat-value" id="anWeek">—</p>
+        <p class="stat-sub" id="anWeekSub">—</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">15 days <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></p>
+        <p class="stat-value" id="anPeriod15">—</p>
+        <p class="stat-sub" id="anPeriod15Sub">—</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">This month <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/><path d="m9 16 2 2 4-4"/></svg></p>
+        <p class="stat-value" id="anMonth">—</p>
+        <p class="stat-sub" id="anMonthSub">—</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">All time <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></p>
+        <p class="stat-value" id="anAllTime">—</p>
+        <p class="stat-sub" id="anAllTimeSub">—</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>UID breakdown</h2><p class="card-description">Likes sent per UID for each current calendar period.</p></div>
+        <div class="head-actions">
+          <div class="input-wrap small an-search"><input id="anSearch" type="search" placeholder="Search UID or player…" aria-label="Search UID breakdown"></div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table an-uid-table">
+          <thead><tr>
+            <th>UID</th><th>Player</th><th>Server</th><th>Today</th><th>This week</th><th>15 days</th><th>This month</th><th>All time</th>
+          </tr></thead>
+          <tbody id="anUidBody"></tbody>
+          <tfoot id="anUidTotals"></tfoot>
+        </table>
+      </div>
+      <p class="empty" id="anUidEmpty">No likes recorded yet.</p>
+      <p class="muted small an-hint">Select a player to see its month-by-month history.</p>
+    </div>
+
+    <div class="card" id="anUidCard" hidden>
+      <div class="card-head">
+        <div><h2 id="anUidTitle">Player history</h2><p class="card-description" id="anUidSub">—</p></div>
+        <button class="btn small" id="anUidClose" type="button">Close</button>
+      </div>
+      <div class="an-uid-stats" id="anUidStats"></div>
+      <div class="barchart compact" id="anUidChart"></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Weekly history</h2><p class="card-description">Monday to Sunday, in Pakistan time.</p></div>
+          <select id="anWeekSelect" class="select" aria-label="Select a week"></select>
+        </div>
+        <div class="barchart compact" id="anWeekChart"></div>
+        <p class="muted small an-hint" id="anWeekSummary">—</p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Monthly history</h2><p class="card-description">Full calendar months, in Pakistan time.</p></div>
+          <select id="anMonthSelect" class="select" aria-label="Select a month"></select>
+        </div>
+        <div class="barchart compact" id="anMonthChart"></div>
+        <p class="muted small an-hint" id="anMonthSummary">—</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2 id="anPeriodTitle">Period detail</h2><p class="card-description" id="anPeriodRange">—</p></div>
+        <span class="badge info" id="anPeriodKind">—</span>
+      </div>
+      <div class="an-period-stats">
+        <div class="stat-box"><p class="stat-label">Likes</p><p class="stat-value" id="anPeriodLikes">—</p></div>
+        <div class="stat-box"><p class="stat-label">Runs</p><p class="stat-value" id="anPeriodRuns">—</p></div>
+        <div class="stat-box"><p class="stat-label">Players</p><p class="stat-value" id="anPeriodPlayers">—</p></div>
+      </div>
+      <div class="barchart compact" id="anPeriodChart"></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>UID</th><th>Player</th><th>Server</th><th>Likes</th><th>Runs</th><th>Last sent</th></tr></thead>
+          <tbody id="anPeriodBody"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="anPeriodEmpty">No likes in this period.</p>
     </div>
   </section>
 

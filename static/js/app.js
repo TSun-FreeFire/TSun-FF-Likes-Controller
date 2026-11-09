@@ -158,6 +158,12 @@
       month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     });
   }
+  function fmtDay(ts) {
+    if (!ts) return "—";
+    return new Date(ts * 1000).toLocaleDateString(undefined, {
+      month: "short", day: "numeric", year: "numeric",
+    });
+  }
   function fmtUptime(s) {
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     if (d) return `${d}d ${h}h ${m}m`;
@@ -229,8 +235,8 @@
   }
 
   // ------------------------------------------------------------ router
-  const VIEWS = ["dashboard", "send", "jobs", "history", "accounts", "logs", "settings"];
-  const VIEW_LABELS = { dashboard: "Overview", send: "Send likes", jobs: "Scheduled jobs", history: "History", accounts: "Accounts & tokens", logs: "Live logs", settings: "Settings" };
+  const VIEWS = ["dashboard", "send", "jobs", "history", "analytics", "accounts", "logs", "settings"];
+  const VIEW_LABELS = { dashboard: "Overview", send: "Send likes", jobs: "Scheduled jobs", history: "History", analytics: "Likes analytics", accounts: "Accounts & tokens", logs: "Live logs", settings: "Settings" };
   function routeFromHash() { return (location.hash || "#/dashboard").replace(/^#\//, "").split("?")[0]; }
   function go(view) {
     if (routeFromHash() === view) activateView(view);
@@ -276,7 +282,7 @@
     if (gateOpen) return;
     if (loadingViews.has(view)) { if (force) queuedViews.add(view); return; }
     if (view === "logs" && !logsAuto) return;
-    const loaders = { dashboard: loadDashboard, send: loadSendRecent, jobs: () => loadJobs(force), history: loadHistory, accounts: loadAccounts, logs: loadLogs, settings: loadSettings };
+    const loaders = { dashboard: loadDashboard, send: loadSendRecent, jobs: () => loadJobs(force), history: loadHistory, analytics: loadAnalytics, accounts: loadAccounts, logs: loadLogs, settings: loadSettings };
     loadingViews.add(view);
     viewErrors.delete(view);
     showViewState(view);
@@ -1096,6 +1102,217 @@
     }).join("");
   }
 
+  // ============================================================ ANALYTICS
+  const an = { kind: "month", weekKey: null, monthKey: null, data: null, periodReq: 0, uid: null };
+
+  async function loadAnalytics() {
+    const data = await api("/api/analytics");
+    if (currentView !== "analytics") return;
+    an.data = data;
+    const overview = data.overview || {};
+    const periods = data.periods || {};
+    renderAnalyticsOverview(overview);
+    const weeks = periods.weeks || [];
+    const months = periods.months || [];
+    if (!an.weekKey || !weeks.some((p) => p.key === an.weekKey)) {
+      const current = weeks.find((p) => p.current) || weeks[weeks.length - 1];
+      an.weekKey = current ? current.key : null;
+    }
+    if (!an.monthKey || !months.some((p) => p.key === an.monthKey)) {
+      const current = months.find((p) => p.current) || months[months.length - 1];
+      an.monthKey = current ? current.key : null;
+    }
+    fillPeriodSelect($("anWeekSelect"), weeks, an.weekKey);
+    fillPeriodSelect($("anMonthSelect"), months, an.monthKey);
+    renderPeriodHistory("week", weeks, $("anWeekChart"), $("anWeekSummary"));
+    renderPeriodHistory("month", months, $("anMonthChart"), $("anMonthSummary"));
+    renderAnalyticsUids(overview.by_uid || []);
+    const key = an.kind === "week" ? an.weekKey : an.monthKey;
+    if (key) await loadAnalyticsPeriod(an.kind, key, true);
+    if (an.uid) await loadAnalyticsUid(an.uid.uid, an.uid.server, true);
+  }
+
+  function renderAnalyticsOverview(o) {
+    const period = (name) => o[name] || { likes: 0, runs: 0, label: "—" };
+    const today = period("today");
+    const week = period("week");
+    const fifteen = period("period15");
+    const month = period("month");
+    const all = o.all_time || {};
+    $("anToday").textContent = fmt(today.likes);
+    $("anTodaySub").textContent = `${fmt(today.runs)} runs today`;
+    $("anWeek").textContent = fmt(week.likes);
+    $("anWeekSub").textContent = `${week.label} · ${fmt(week.runs)} runs`;
+    $("anPeriod15").textContent = fmt(fifteen.likes);
+    $("anPeriod15Sub").textContent = `${fifteen.label} · ${fmt(fifteen.runs)} runs`;
+    $("anMonth").textContent = fmt(month.likes);
+    $("anMonthSub").textContent = `${month.label} · ${fmt(month.runs)} runs`;
+    $("anAllTime").textContent = fmt(all.likes);
+    $("anAllTimeSub").textContent = `${fmt(all.runs)} runs${all.first_ts ? ` · since ${fmtDay(all.first_ts)}` : ""}`;
+    $("anUpdated").textContent = `${o.timezone || "Asia/Karachi"} · updated ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  }
+
+  function fillPeriodSelect(select, items, selected) {
+    select.innerHTML = items.map((p) =>
+      `<option value="${esc(p.key)}">${esc(p.label)}${p.current ? " (current)" : ""}</option>`).join("");
+    if (selected && items.some((p) => p.key === selected)) select.value = selected;
+  }
+
+  function renderBars(listEl, items, labelFn, valueFn) {
+    const max = Math.max(1, ...items.map(valueFn));
+    listEl.innerHTML = items.length ? items.map((p) => {
+      const value = valueFn(p);
+      const height = value > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
+      return `<div class="bcol" aria-label="${esc(p.label || "")}: ${fmt(value)} likes">
+        <span class="bval">${fmt(value)}</span>
+        <div class="btrack" aria-hidden="true"><div class="bfill ${value ? "" : "zero"}" style="--bar-size:${height}%"></div></div>
+        <span class="blabel">${esc(labelFn(p))}</span>
+      </div>`;
+    }).join("") : `<p class="empty chart-empty">No activity in this range yet.</p>`;
+  }
+
+  function shortPeriodLabel(kind, item) {
+    if (kind === "month") {
+      return new Date(`${item.key}-01T12:00:00`).toLocaleDateString(undefined, { month: "short" });
+    }
+    return new Date(`${item.key}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function renderPeriodHistory(kind, items, chartEl, summaryEl) {
+    const recent = items.slice(-12);
+    renderBars(chartEl, recent, (p) => shortPeriodLabel(kind, p), (p) => p.likes);
+    const total = items.reduce((sum, p) => sum + p.likes, 0);
+    summaryEl.textContent = items.length
+      ? `${fmt(total)} likes across ${fmt(items.length)} ${kind === "week" ? "weeks" : "months"} · select a period to inspect it`
+      : "No history yet.";
+  }
+
+  function renderAnalyticsUids(rows) {
+    const term = $("anSearch").value.trim().toLowerCase();
+    const filtered = term ? rows.filter((r) =>
+      r.uid.includes(term)
+      || (r.player || "").toLowerCase().includes(term)
+      || (r.server || "").toLowerCase().includes(term)) : rows;
+    $("anUidEmpty").textContent = rows.length ? "No UID matches your search." : "No likes recorded yet.";
+    $("anUidEmpty").style.display = filtered.length ? "none" : "";
+    $("anUidBody").innerHTML = filtered.map((r) => `<tr class="an-row" data-uid="${esc(r.uid)}" data-server="${esc(r.server)}" tabindex="0" role="button" title="View ${esc(r.player || r.uid)} history">
+      <td class="td-num">${esc(r.uid)}</td>
+      <td>${esc(r.player || "Unknown")}</td>
+      <td><span class="srv-chip">${esc(r.server)}</span></td>
+      <td class="td-num">${fmt(r.today)}</td>
+      <td class="td-num">${fmt(r.week)}</td>
+      <td class="td-num">${fmt(r.period15)}</td>
+      <td class="td-num">${fmt(r.month)}</td>
+      <td class="td-num h-likes pos">+${fmt(r.all_time)}</td>
+    </tr>`).join("");
+    const sum = (key) => filtered.reduce((total, row) => total + Number(row[key] || 0), 0);
+    $("anUidTotals").innerHTML = filtered.length ? `<tr class="an-totals">
+      <td colspan="3">${term ? "Matching" : "All UIDs"} · ${fmt(filtered.length)}</td>
+      <td class="td-num">${fmt(sum("today"))}</td>
+      <td class="td-num">${fmt(sum("week"))}</td>
+      <td class="td-num">${fmt(sum("period15"))}</td>
+      <td class="td-num">${fmt(sum("month"))}</td>
+      <td class="td-num h-likes pos">+${fmt(sum("all_time"))}</td>
+    </tr>` : "";
+  }
+
+  async function loadAnalyticsPeriod(kind, key, quiet) {
+    const requestId = ++an.periodReq;
+    let data;
+    try {
+      data = await api(`/api/analytics/period?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`);
+    } catch (error) {
+      if (!quiet) throw error;
+      return;
+    }
+    if (requestId !== an.periodReq || currentView !== "analytics") return;
+    renderPeriodDetail(data);
+  }
+
+  function renderPeriodDetail(data) {
+    $("anPeriodTitle").textContent = data.kind === "week" ? "Week detail" : "Month detail";
+    $("anPeriodRange").textContent = data.label || "—";
+    $("anPeriodKind").textContent = data.kind === "week" ? "Calendar week" : "Calendar month";
+    $("anPeriodLikes").textContent = fmt(data.likes);
+    $("anPeriodRuns").textContent = fmt(data.runs);
+    $("anPeriodPlayers").textContent = fmt(data.players);
+    renderBars($("anPeriodChart"), data.daily || [],
+      (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      (d) => d.likes);
+    const rows = data.by_uid || [];
+    $("anPeriodEmpty").style.display = rows.length ? "none" : "";
+    $("anPeriodBody").innerHTML = rows.map((r) => `<tr>
+      <td class="td-num">${esc(r.uid)}</td>
+      <td>${esc(r.player || "Unknown")}</td>
+      <td><span class="srv-chip">${esc(r.server)}</span></td>
+      <td class="td-num h-likes pos">+${fmt(r.likes)}</td>
+      <td class="td-num">${fmt(r.runs)}</td>
+      <td class="td-num muted">${r.last_ts ? fmtDateTime(r.last_ts) : "—"}</td>
+    </tr>`).join("");
+  }
+
+  async function loadAnalyticsUid(uid, server, quiet) {
+    let data;
+    try {
+      const params = new URLSearchParams({ uid });
+      if (server) params.set("server", server);
+      data = await api(`/api/analytics/uid?${params}`);
+    } catch (error) {
+      if (!quiet) throw error;
+      return;
+    }
+    if (currentView !== "analytics") return;
+    an.uid = { uid, server };
+    $("anUidCard").hidden = false;
+    $("anUidTitle").textContent = data.player || `UID ${uid}`;
+    $("anUidSub").textContent = `UID ${uid}${data.server ? ` · ${data.server}` : ""}${data.first_ts ? ` · since ${fmtDay(data.first_ts)}` : ""}`;
+    const stats = [
+      ["Today", data.today], ["This week", data.week], ["15 days", data.period15],
+      ["This month", data.month], ["All time", data.all_time],
+    ];
+    $("anUidStats").innerHTML = stats.map(([label, value]) =>
+      `<div class="stat-box"><p class="stat-label">${label}</p><p class="stat-value">${fmt(value)}</p></div>`).join("");
+    renderBars($("anUidChart"), (data.months || []).slice(-12),
+      (p) => new Date(`${p.key}-01T12:00:00`).toLocaleDateString(undefined, { month: "short" }),
+      (p) => p.likes);
+  }
+
+  $("anSearch").addEventListener("input", () => {
+    if (an.data) renderAnalyticsUids(an.data.overview?.by_uid || []);
+  });
+  $("anWeekSelect").addEventListener("change", async (event) => {
+    an.weekKey = event.target.value;
+    an.kind = "week";
+    try { await loadAnalyticsPeriod("week", an.weekKey); }
+    catch (error) { if (error.code !== 403) toast(error.message); }
+  });
+  $("anMonthSelect").addEventListener("change", async (event) => {
+    an.monthKey = event.target.value;
+    an.kind = "month";
+    try { await loadAnalyticsPeriod("month", an.monthKey); }
+    catch (error) { if (error.code !== 403) toast(error.message); }
+  });
+  $("anUidBody").addEventListener("click", (event) => {
+    const row = event.target.closest("[data-uid]");
+    if (!row) return;
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+      if (error.code !== 403) toast(error.message);
+    });
+  });
+  $("anUidBody").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const row = event.target.closest("[data-uid]");
+    if (!row) return;
+    event.preventDefault();
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+      if (error.code !== 403) toast(error.message);
+    });
+  });
+  $("anUidClose").addEventListener("click", () => {
+    an.uid = null;
+    $("anUidCard").hidden = true;
+  });
+
   // ============================================================ LOGS
   function setLogsLive(live) {
     logsAuto = live;
@@ -1173,6 +1390,7 @@
     if (document.hidden || gateOpen) return;
     pollTick++;
     if (currentView === "dashboard" && pollTick % 3 === 0) loadView();
+    if (currentView === "analytics" && pollTick % 3 === 0) loadView();
     if (currentView === "jobs" && pollTick % 4 === 0) loadView();
     if (currentView === "logs") loadView();
     if (currentView === "accounts" && pollTick % 12 === 0) loadView();
