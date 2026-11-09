@@ -267,7 +267,8 @@
     const error = viewErrors.get(view);
     const loading = loadingViews.has(view);
     const notice = $("viewNotice");
-    notice.hidden = !error && !loading;
+    const quietRefresh = loading && !error && loadedViews.has(view);
+    notice.hidden = !error && (!loading || quietRefresh);
     notice.dataset.state = error ? (loadedViews.has(view) ? "stale" : "error") : "loading";
     $("viewNoticeText").textContent = error
       ? `${loadedViews.has(view) ? "Some information may be out of date. " : ""}${error}`
