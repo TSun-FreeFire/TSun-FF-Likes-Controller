@@ -125,13 +125,13 @@
           <h2>Recent activity</h2>
           <button class="link-btn" id="dashAllHistory">View all</button>
         </div>
-        <ul class="feed" id="recentFeed"></ul>
+        <ul class="feed scroll-y feed-scroll" id="recentFeed"></ul>
         <p class="empty" id="recentEmpty">Nothing yet. Send likes or create a job.</p>
       </div>
 
       <div class="card">
         <div class="card-head"><h2>Top players</h2></div>
-        <ul class="feed" id="topPlayers"></ul>
+        <ul class="feed scroll-y feed-scroll" id="topPlayers"></ul>
         <p class="empty" id="topEmpty">No data yet.</p>
       </div>
     </div>
@@ -284,7 +284,7 @@
       </div>
     </form>
 
-    <div id="jobList" class="job-list"></div>
+    <div id="jobList" class="job-list scroll-y job-scroll"></div>
     <p class="empty" id="jobsEmpty">No cron jobs yet. Create one to automate likes.</p>
   </section>
 
@@ -322,7 +322,7 @@
     </div>
 
     <div class="card">
-      <div class="table-wrap">
+      <div class="table-wrap scroll-y history-scroll">
         <table class="table" id="historyTable">
           <thead><tr>
             <th>Time</th><th>Player</th><th>Server</th><th>Likes</th><th>Before → After</th><th>Source</th><th class="th-actions"><span class="sr-only">Actions</span></th>
@@ -387,7 +387,7 @@
           <div class="input-wrap small an-search"><input id="anSearch" type="search" placeholder="Search UID or player…" aria-label="Search UID breakdown"></div>
         </div>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap scroll-y an-scroll">
         <table class="table an-uid-table">
           <thead><tr>
             <th>UID</th><th>Player</th><th>Server</th><th>Today</th><th>This week</th><th>15 days</th><th>This month</th><th>All time</th>
@@ -439,7 +439,7 @@
         <div class="stat-box"><p class="stat-label">Players</p><p class="stat-value" id="anPeriodPlayers">—</p></div>
       </div>
       <div class="barchart compact" id="anPeriodChart"></div>
-      <div class="table-wrap">
+      <div class="table-wrap scroll-y an-scroll-sm">
         <table class="table">
           <thead><tr><th>UID</th><th>Player</th><th>Server</th><th>Likes</th><th>Runs</th><th>Last sent</th></tr></thead>
           <tbody id="anPeriodBody"></tbody>
@@ -489,7 +489,7 @@
       </div>
     </div>
     <div class="card logs-card">
-      <ul class="loglist" id="logList"></ul>
+      <ul class="loglist scroll-y log-scroll" id="logList"></ul>
       <p class="empty" id="logsEmpty">No log events yet.</p>
     </div>
   </section>

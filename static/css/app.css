@@ -583,6 +583,20 @@ footer span span{margin:0 8px}
 .an-period-stats .stat-value,.an-uid-stats .stat-value{font-size:18px}
 .barchart.compact{min-height:140px;gap:8px;padding-top:10px;margin-bottom:8px}
 .barchart.compact .btrack{height:96px}
+/* ---------- internal scroll areas ---------- */
+.scroll-y{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;scrollbar-gutter:stable}
+.scroll-y::-webkit-scrollbar{width:8px;height:8px}
+.scroll-y::-webkit-scrollbar-track{background:transparent}
+.scroll-y::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+.scroll-y::-webkit-scrollbar-thumb:hover{background:var(--subtle);background-clip:padding-box}
+.history-scroll{max-height:580px}
+.history-scroll thead th,.an-scroll thead th,.an-scroll-sm thead th{position:sticky;top:0;z-index:2;background:var(--surface-2)}
+.log-scroll{max-height:640px}
+.feed-scroll{max-height:300px;padding-right:4px}
+.job-scroll{max-height:calc(100dvh - 220px);min-height:240px;padding-right:4px}
+.an-scroll{max-height:400px}
+.an-scroll-sm{max-height:300px}
+.job-logs .loglist-sm{max-height:170px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 @media (max-width:1200px){
   .an-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
   .an-uid-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
