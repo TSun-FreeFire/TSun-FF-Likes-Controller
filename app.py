@@ -452,7 +452,7 @@ async def send_like(session, encrypted_uid, token, url):
         
         async with session.post(url, data=edata, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as response:
             return response.status
-    except:
+    except Exception:
         return 500
 
 async def process_account(session, target_uid, encrypted_uid, account, url, semaphore, server_name):
@@ -541,7 +541,7 @@ def decode_protobuf(binary):
         items = like_count_pb2.Info()
         items.ParseFromString(binary)
         return items
-    except:
+    except Exception:
         return None
 
 def get_player_info(encrypted_uid, server_name, token):
@@ -565,7 +565,7 @@ def get_player_info(encrypted_uid, server_name, token):
     try:
         response = requests.post(url, data=edata, headers=headers, verify=False, timeout=10)
         return decode_protobuf(response.content)
-    except:
+    except Exception:
         return None
 
 def like_url_for(server_name):
@@ -766,8 +766,13 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
 
     start_token_worker()
     if not _INITIAL_REFRESH_DONE.is_set():
-        log_event(f"like {uid}/{server_name} waiting for initial token prefetch…")
-        _INITIAL_REFRESH_DONE.wait(timeout=180)
+        # Never block a request for the initial prefetch: on cold starts the
+        # background worker is still fetching tokens. Wait briefly, then answer
+        # quickly so callers can retry instead of hanging for minutes.
+        log_event(f"like {uid}/{server_name} initial token prefetch still running")
+        ready = _INITIAL_REFRESH_DONE.wait(timeout=10)
+        if not ready:
+            log_event(f"like {uid}/{server_name} proceeding without initial prefetch", "warn")
 
     check_token = None
     for account in accounts[:5]:

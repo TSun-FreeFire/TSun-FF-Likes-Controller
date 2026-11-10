@@ -1,11 +1,13 @@
-Flask[async]
-requests
-aiohttp
-googleapis-common-protos
-pycryptodome
-protobuf
-Werkzeug
-PyJWT
-python-dotenv
-gunicorn
+# Pinned for reproducible builds. Database credentials and API keys belong in
+# .env (see .env.example), never in this file.
+Flask==3.0.0
+Werkzeug==3.0.1
+requests==2.31.0
+aiohttp==3.9.3
+googleapis-common-protos==1.63.0
+pycryptodome==3.20.0
+protobuf==4.25.3
+PyJWT==2.8.0
+python-dotenv==1.0.0
+gunicorn==21.2.0
 psycopg2-binary==2.9.12

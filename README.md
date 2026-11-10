@@ -180,6 +180,8 @@ If a server's file is missing, the loader tries `account_ind.txt`; if it still f
 2. Set the env vars from [Environment variables](#environment-variables) in the Vercel dashboard.
 3. Deploy. Account files + `SUPABASE_DB_URL` must be present on the server — Vercel has no local `account_*.txt` unless you provide them another way.
 
+> **Serverless caveat:** Vercel functions are short-lived, so the in-process token refresher and job scheduler (daemon threads started by `app.py` on first request) do **not** persist between invocations. On Vercel, scheduled jobs and automatic token refresh will not run; use Vercel Cron to `POST /api/tokens/refresh` periodically, pre-warm `temp_tokens.json`, or deploy on a long-running host (VPS/Docker/Railway/Render) for the full feature set.
+
 ### Any VPS / server
 
 ```bash
@@ -289,6 +291,8 @@ TSun-FF-Likes-Api/
 ├── uid_generator_pb2.py    # Protobuf: UID generation
 ├── requirements.txt        # Flask[async], requests, aiohttp, googleapis-common-protos, pycryptodome, protobuf, Werkzeug, PyJWT, python-dotenv, gunicorn, psycopg2-binary
 ├── .env.example            # Env template — copy to .env, never commit the real one
+├── requirements-dev.txt    # Optional dev dependencies (tests run with stdlib unittest)
+├── tests/                  # unittest suite (stdlib-only stubs, no database/network)
 ├── templates/index.html    # Dashboard
 ├── static/css/ static/js/  # Dashboard assets
 └── supabase/migrations/    # Database migrations
@@ -303,6 +307,14 @@ Account files (`account_*.txt`) and `temp_tokens.json` are local-only and gitign
 - `SUPABASE_DB_URL` must use the restricted `tsun_controller_app` role (not the `postgres` superuser) and SSL (`require` / `verify-ca` / `verify-full`) — `store.py` enforces both and refuses to start otherwise.
 - Rotate the API key if it ever leaks — every `/like` and `/api/*` call accepts it.
 - Tokens are JWTs from `jwt.tsunstudio.me`; they expire and are refreshed in the background — don't hand-edit `temp_tokens.json`.
+- The dashboard embeds `API_KEY` in the page (`window.TSUN.apiKey`) and sends it in query strings — treat the dashboard URL as trusted, never expose it publicly without additional access control, and rotate the key if it leaks.
+
+## Known limitations
+
+- Rate-limit counters and the "already liked" cache live in per-process memory: with multiple gunicorn workers they are not shared, and they reset on restart. Use `--workers 1` (as in the deploy example) or centralize these counters in Supabase/Redis for multi-worker deploys.
+- `store.py` keeps a single long-lived Postgres connection; if the database restarts, the running process needs a restart too.
+- `/like` returns HTTP 200 with a `status` field in the body (`0` = pipeline failure, `1` = success, `2` = nothing to give). Callers should inspect `status`, not just the HTTP code.
+- Guest accounts and the external like service are third-party infrastructure: likes can be rate-limited or blocked by Garena at any time.
 
 ## Disclaimer
 
