@@ -1,6 +1,7 @@
-from flask import Flask, request, jsonify, send_from_directory, render_template, Blueprint
-from functools import wraps
+from flask import Flask, request, jsonify, send_from_directory, render_template, Blueprint, session, redirect, url_for
 import asyncio
+import hmac
+import secrets
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 from google.protobuf.json_format import MessageToJson
@@ -16,7 +17,7 @@ import uid_generator_pb2
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 import random
 import os
 import re
@@ -25,6 +26,7 @@ import urllib.parse
 import jwt
 import urllib3
 from dotenv import load_dotenv
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import store
 import jobs as job_engine
@@ -32,7 +34,16 @@ import jobs as job_engine
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 load_dotenv()
-API_KEY = os.getenv("API_KEY", "1234")
+
+# Owner-only access. Credentials live in .env and never reach the browser.
+OWNER_USERNAME = (os.getenv("OWNER_USERNAME") or "owner").strip()
+OWNER_PASSWORD = os.getenv("OWNER_PASSWORD") or ""
+SECRET_KEY = os.getenv("SECRET_KEY") or ""
+COOKIE_SECURE_MODE = (os.getenv("SESSION_COOKIE_SECURE") or "auto").strip().lower()
+TRUST_PROXY = (os.getenv("TRUST_PROXY") or "0").strip() == "1"
+LOGIN_MAX_ATTEMPTS = 8
+LOGIN_WINDOW_SECONDS = 15 * 60
+SESSION_LIFETIME = timedelta(hours=12)
 
 # External like service. Credentials stay server-side in .env and are never
 # sent to the browser.
@@ -76,9 +87,56 @@ _WORKER_LOCK = threading.Lock()
 _INITIAL_REFRESH_DONE = threading.Event()
 
 app = Flask(__name__)
+app.secret_key = SECRET_KEY or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=SESSION_LIFETIME,
+)
+if TRUST_PROXY:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+if not SECRET_KEY:
+    print("⚠️  SECRET_KEY is not set; using an ephemeral key (logins reset on restart).")
+if not OWNER_PASSWORD:
+    print("⚠️  OWNER_PASSWORD is not set; /login will reject every attempt.")
+elif len(OWNER_PASSWORD) < 12:
+    print("⚠️  OWNER_PASSWORD is shorter than 12 characters; use a stronger password.")
 
 _BOOTSTRAPPED = False
 _BOOTSTRAP_LOCK = threading.Lock()
+
+_LOGIN_ATTEMPTS = {}
+_LOGIN_LOCK = threading.Lock()
+
+
+def _client_ip():
+    return request.remote_addr or "unknown"
+
+
+def _login_allowed(ip):
+    now = time.time()
+    with _LOGIN_LOCK:
+        count, window_start = _LOGIN_ATTEMPTS.get(ip, (0, now))
+        if now - window_start > LOGIN_WINDOW_SECONDS:
+            return True
+        return count < LOGIN_MAX_ATTEMPTS
+
+
+def _record_failed_login(ip):
+    now = time.time()
+    with _LOGIN_LOCK:
+        count, window_start = _LOGIN_ATTEMPTS.get(ip, (0, now))
+        if now - window_start > LOGIN_WINDOW_SECONDS:
+            count, window_start = 0, now
+        _LOGIN_ATTEMPTS[ip] = (count + 1, window_start)
+
+
+def _wants_json():
+    if request.path.startswith("/api/") or request.path == "/like":
+        return True
+    accepts = request.accept_mimetypes
+    return accepts["application/json"] > accepts["text/html"]
 
 
 @app.before_request
@@ -96,11 +154,62 @@ def _bootstrap_once():
     job_engine.start_scheduler()
 
 
+@app.before_request
+def _require_owner():
+    """Everything except the login page and its assets needs an owner session."""
+    if COOKIE_SECURE_MODE == "auto":
+        app.config["SESSION_COOKIE_SECURE"] = request.is_secure
+    else:
+        app.config["SESSION_COOKIE_SECURE"] = COOKIE_SECURE_MODE in ("1", "true", "yes", "on")
+    if request.endpoint == "login" or session.get("owner") is True:
+        return None
+    if _wants_json():
+        return jsonify({"error": "Authentication required"}), 401
+    return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("owner") is True:
+        return redirect(url_for("home"))
+    error = ""
+    status = 200
+    if request.method == "POST":
+        ip = _client_ip()
+        if not _login_allowed(ip):
+            error = "Too many failed attempts. Try again in 15 minutes."
+            status = 429
+        elif not OWNER_PASSWORD:
+            error = "Login is not configured on this server."
+            status = 503
+        else:
+            username = (request.form.get("username") or "").strip()
+            password = request.form.get("password") or ""
+            if hmac.compare_digest(username.encode(), OWNER_USERNAME.encode()) and \
+                    hmac.compare_digest(password.encode(), OWNER_PASSWORD.encode()):
+                session.clear()
+                session["owner"] = True
+                session.permanent = True
+                with _LOGIN_LOCK:
+                    _LOGIN_ATTEMPTS.pop(ip, None)
+                return redirect(url_for("home"))
+            _record_failed_login(ip)
+            error = "Invalid username or password."
+            status = 401
+    return render_template("login.html", error=error), status
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
 @app.route("/", methods=["GET"])
 def home():
     base_url = request.host_url.rstrip('/')
     if request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html":
-        return render_template("index.html", api_key=API_KEY, base_url=base_url)
+        return render_template("index.html", base_url=base_url)
     return jsonify({
         "status": "Online",
         "developer": "TSun Studio",
@@ -108,10 +217,9 @@ def home():
         "instructions": {
             "required_parameters": {
                 "uid": "Player Target UID (e.g. 123456789)",
-                "server_name": "PK, IND, BR, US, SAC, NA, RU, BD",
-                "key": API_KEY
+                "server_name": "PK, IND, BR, US, SAC, NA, RU, BD"
             },
-            "example_url": f"{base_url}/like?uid=123456789&server_name=PK&key={API_KEY}"
+            "example_url": f"{base_url}/like?uid=123456789&server_name=PK"
         }
     })
 
@@ -880,11 +988,7 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
 def handle_requests():
     uid = request.args.get("uid")
     server_name = request.args.get("server_name", "").upper()
-    key = request.args.get("key")
     client_ip = request.remote_addr
-
-    if key != API_KEY:
-        return jsonify({"error": "Invalid or missing API key 🔑 (Powered by TSun Studio)"}), 403
 
     if not uid or not server_name:
         return jsonify({"error": "UID and server_name are required"}), 400
@@ -919,10 +1023,6 @@ def handle_requests():
 
 @app.route('/reset-cache', methods=['GET'])
 def reset_cache():
-    key = request.args.get("key")
-    if key != API_KEY:
-        return jsonify({"error": "Invalid key"}), 403
-
     liked_cache.clear()
     log_event("like cache cleared via /reset-cache", "warn")
     return jsonify({"message": "Cache cleared", "credit": "TSun Studio"})
@@ -937,16 +1037,6 @@ _REFRESH_BUSY = False
 _REFRESH_BUSY_LOCK = threading.Lock()
 _DAILY_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 _UID_RE = re.compile(r"^\d{5,15}$")
-
-
-def require_key(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        key = request.headers.get("X-API-Key") or request.args.get("key")
-        if key != API_KEY:
-            return jsonify({"error": "Invalid or missing API key"}), 403
-        return fn(*args, **kwargs)
-    return wrapper
 
 
 def count_accounts(filename):
@@ -977,7 +1067,6 @@ def token_health():
 
 
 @api.route("/status")
-@require_key
 def api_status():
     now = int(time.time())
     likes_today_midnight = get_today_midnight_timestamp()
@@ -990,7 +1079,6 @@ def api_status():
         "version": APP_VERSION,
         "uptime_s": round(time.time() - START_TIME, 1),
         "server_time": now,
-        "api_key_hint": f"{'*' * (len(API_KEY) - 1)}{API_KEY[-1]}" if len(API_KEY) > 1 else "*",
         "daily_limit": KEY_LIMIT,
         "worker": {
             "started": _WORKER_STARTED,
@@ -1020,7 +1108,6 @@ def api_status():
 
 
 @api.route("/stats")
-@require_key
 def api_stats():
     stats = store.history_stats()
     if stats.get("last"):
@@ -1030,7 +1117,6 @@ def api_stats():
 
 
 @api.route("/analytics")
-@require_key
 def api_analytics():
     return jsonify({
         "overview": store.analytics_overview(),
@@ -1039,7 +1125,6 @@ def api_analytics():
 
 
 @api.route("/analytics/period")
-@require_key
 def api_analytics_period():
     kind = (request.args.get("kind") or "month").strip().lower()
     key = (request.args.get("key") or "").strip()
@@ -1055,7 +1140,6 @@ def api_analytics_period():
 
 
 @api.route("/analytics/uid")
-@require_key
 def api_analytics_uid():
     uid = (request.args.get("uid") or "").strip()
     server = (request.args.get("server") or "").strip().upper()
@@ -1065,7 +1149,6 @@ def api_analytics_uid():
 
 
 @api.route("/history")
-@require_key
 def api_history():
     try:
         limit = min(max(int(request.args.get("limit", 25)), 1), 200)
@@ -1083,7 +1166,6 @@ def api_history():
 
 
 @api.route("/history", methods=["DELETE"])
-@require_key
 def api_history_delete():
     history_id = request.args.get("id", type=int)
     if history_id:
@@ -1098,7 +1180,6 @@ def api_history_delete():
 
 
 @api.route("/history/export")
-@require_key
 def api_history_export():
     rows, _total = store.query_history(limit=100000, offset=0)
     buf = io.StringIO()
@@ -1122,7 +1203,6 @@ def api_history_export():
 
 
 @api.route("/jobs")
-@require_key
 def api_jobs():
     running = set(job_engine.running_ids())
     jobs_list = []
@@ -1181,7 +1261,6 @@ def _validate_job_payload(data, partial=False):
 
 
 @api.route("/jobs", methods=["POST"])
-@require_key
 def api_jobs_create():
     data = request.get_json(silent=True) or {}
     fields, err = _validate_job_payload(data, partial=False)
@@ -1193,7 +1272,6 @@ def api_jobs_create():
 
 
 @api.route("/jobs/<int:job_id>", methods=["PATCH"])
-@require_key
 def api_jobs_update(job_id):
     if not store.get_job(job_id):
         return jsonify({"error": "job not found"}), 404
@@ -1207,7 +1285,6 @@ def api_jobs_update(job_id):
 
 
 @api.route("/jobs/<int:job_id>", methods=["DELETE"])
-@require_key
 def api_jobs_delete(job_id):
     if not store.get_job(job_id):
         return jsonify({"error": "job not found"}), 404
@@ -1217,7 +1294,6 @@ def api_jobs_delete(job_id):
 
 
 @api.route("/jobs/<int:job_id>/run", methods=["POST"])
-@require_key
 def api_jobs_run(job_id):
     started, message = job_engine.run_job_now(job_id)
     if not started:
@@ -1226,7 +1302,6 @@ def api_jobs_run(job_id):
 
 
 @api.route("/jobs/<int:job_id>/logs")
-@require_key
 def api_job_logs(job_id):
     if not store.get_job(job_id):
         return jsonify({"error": "job not found"}), 404
@@ -1239,7 +1314,6 @@ def api_job_logs(job_id):
 
 
 @api.route("/accounts")
-@require_key
 def api_accounts():
     now = int(time.time())
     groups = []
@@ -1285,7 +1359,6 @@ def _run_token_refresh(force):
 
 
 @api.route("/tokens/refresh", methods=["POST"])
-@require_key
 def api_tokens_refresh():
     global _REFRESH_BUSY
     data = request.get_json(silent=True) or {}
@@ -1299,14 +1372,12 @@ def api_tokens_refresh():
 
 
 @api.route("/logs")
-@require_key
 def api_logs():
     limit = min(max(request.args.get("limit", 120, type=int), 1), 400)
     return jsonify({"logs": store.recent_logs(limit)})
 
 
 @api.route("/clear-cache", methods=["POST"])
-@require_key
 def api_clear_cache():
     liked_cache.clear()
     log_event("like cache cleared from dashboard", "warn")
@@ -1314,7 +1385,6 @@ def api_clear_cache():
 
 
 @api.route("/reset-quotas", methods=["POST"])
-@require_key
 def api_reset_quotas():
     tracker.clear()
     log_event("IP quota trackers reset from dashboard", "warn")

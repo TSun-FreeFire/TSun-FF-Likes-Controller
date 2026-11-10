@@ -3,15 +3,12 @@
   "use strict";
 
   // ------------------------------------------------------------ state
-  let API_KEY = localStorage.getItem("tc:key") || (window.TSUN && window.TSUN.apiKey) || "";
   const BASE_URL = (window.TSUN && window.TSUN.baseUrl) || location.origin;
   const UID_RE = /^\d{5,15}$/;
   let currentView = "dashboard";
-  let gateOpen = false;
   const expandedJobs = new Set();
   const hist = { page: 1, size: 25, total: 0, rows: [] };
   let logsAuto = true;
-  let keyRevealed = false;
   const pendingMutations = new Set();
   const loadingViews = new Set();
   const queuedViews = new Set();
@@ -44,7 +41,7 @@
 
   // ------------------------------------------------------------ api
   async function api(path, opts = {}) {
-    const headers = Object.assign({ "X-API-Key": API_KEY }, opts.headers || {});
+    const headers = Object.assign({}, opts.headers || {});
     let body = opts.body;
     if (opts.json !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -56,7 +53,7 @@
     if (mutation) pendingMutations.add(path);
     try {
       const res = await fetch(path, { method, headers, body });
-      if (res.status === 403) { openGate(); const e = new Error("Enter a valid API key to continue."); e.code = 403; throw e; }
+      if (res.status === 401) { window.location.href = "/login"; const e = new Error("Your session ended. Sign in again."); e.code = 401; throw e; }
       let data;
       try { data = await res.json(); } catch { throw new Error("The server returned an unreadable response. Try refreshing."); }
       if (!res.ok) {
@@ -88,9 +85,8 @@
 
   const confirmState = { resolver: null };
   function syncOverlays() {
-    const modalOpen = gateOpen || !$("confirmModal").hidden;
+    const modalOpen = !$("confirmModal").hidden;
     $("appShell").inert = modalOpen;
-    $("confirmModal").inert = gateOpen;
     $("sidebar").inert = mobileNav.matches && !drawerOpen;
     [$("main"), document.querySelector(".topbar"), document.querySelector("footer")].forEach((node) => {
       if (node) node.inert = drawerOpen && mobileNav.matches;
@@ -119,13 +115,13 @@
   function closeConfirm(val) {
     $("confirmModal").hidden = true;
     syncOverlays();
-    if (overlayReturnFocus && overlayReturnFocus.isConnected && !gateOpen) overlayReturnFocus.focus();
+    if (overlayReturnFocus && overlayReturnFocus.isConnected) overlayReturnFocus.focus();
     if (confirmState.resolver) { confirmState.resolver(val); confirmState.resolver = null; }
   }
   document.addEventListener("keydown", (event) => {
-    const overlay = gateOpen ? $("keygate") : !$("confirmModal").hidden ? $("confirmModal") : drawerOpen ? $("sidebar") : null;
+    const overlay = !$("confirmModal").hidden ? $("confirmModal") : drawerOpen ? $("sidebar") : null;
     if (!overlay) return;
-    if (event.key === "Escape" && !gateOpen) {
+    if (event.key === "Escape") {
       event.preventDefault();
       if (drawerOpen) { setDrawer(false); $("menuToggle").focus(); }
       else closeConfirm(false);
@@ -181,57 +177,15 @@
   }
   const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
-  // ------------------------------------------------------------ key gate
-  function openGate() {
-    if (gateOpen) return;
-    overlayReturnFocus = document.activeElement;
-    gateOpen = true;
-    setDrawer(false);
-    $("keygate").hidden = false;
-    syncOverlays();
-    $("keygateInput").focus();
-    setPill(false, "Locked");
-  }
-  $("keygateForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const button = $("keygateForm").querySelector('button[type="submit"]');
-    if (button.disabled) return;
-    const key = $("keygateInput").value.trim();
-    if (!key) return;
-    button.disabled = true;
-    $("keygateError").hidden = true;
-    try {
-      const res = await fetch("/api/status", { headers: { "X-API-Key": key } });
-      if (!res.ok) throw new Error(res.status === 403 ? "That API key was rejected. Try again." : `Server unavailable (HTTP ${res.status}). Try again.`);
-      const status = await res.json();
-      if (!status || !status.version) throw new Error("The server returned an invalid status response.");
-      API_KEY = key;
-      localStorage.setItem("tc:key", key);
-      $("keygate").hidden = true;
-      $("keygateInput").value = "";
-      gateOpen = false;
-      syncOverlays();
-      toast("Unlocked");
-      updateKeyDependent();
-      applyStatus(status);
-      activateView(routeFromHash());
-      $("pageTitle").focus();
-    } catch (error) {
-      $("keygateError").textContent = error.message || "Could not connect. Try again.";
-      $("keygateError").hidden = false;
-    } finally { button.disabled = false; }
-  });
-
   function setPill(ok, text) {
     const pill = $("statusPill");
     pill.classList.toggle("off", !ok);
     $("statusPillText").textContent = text || (ok ? "Online" : "Offline");
   }
 
-  function updateKeyDependent() {
-    $("exportBtn").href = `/api/history/export?key=${encodeURIComponent(API_KEY)}`;
-    $("exampleUrl").textContent = `${BASE_URL}/like?uid=123456789&server_name=PK&key=${API_KEY}`;
-    renderKeyDisplay();
+  function updateAccessLinks() {
+    $("exportBtn").href = "/api/history/export";
+    $("exampleUrl").textContent = `${BASE_URL}/like?uid=123456789&server_name=PK`;
   }
 
   // ------------------------------------------------------------ router
@@ -280,7 +234,6 @@
   }
 
   async function loadView(view = currentView, force = false) {
-    if (gateOpen) return;
     if (loadingViews.has(view)) { if (force) queuedViews.add(view); return; }
     if (view === "logs" && !logsAuto) return;
     const loaders = { dashboard: loadDashboard, send: loadSendRecent, jobs: () => loadJobs(force), history: loadHistory, analytics: loadAnalytics, accounts: loadAccounts, logs: loadLogs, settings: loadSettings };
@@ -292,7 +245,7 @@
       loadedViews.add(view);
       if (view === currentView) $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
     } catch (error) {
-      if (error.code !== 403) viewErrors.set(view, error.message || "Could not connect. Check your connection and retry.");
+      if (error.code !== 401) viewErrors.set(view, error.message || "Could not connect. Check your connection and retry.");
     } finally {
       loadingViews.delete(view);
       showViewState(view);
@@ -311,10 +264,10 @@
     });
   }
   async function refreshStatus() {
-    if (gateOpen || statusPending) return;
+    if (statusPending) return;
     statusPending = true;
     try { applyStatus(await api("/api/status")); }
-    catch (error) { setPill(false, error.code === 403 ? "Locked" : "Unavailable"); }
+    catch (error) { setPill(false, error.code === 401 ? "Signed out" : "Unavailable"); }
     finally { statusPending = false; }
   }
 
@@ -339,10 +292,9 @@
     ]);
     const [status, stats, recent] = results.map((result) => result.status === "fulfilled" ? result.value : null);
     if (!status) {
-      setPill(false, gateOpen ? "Locked" : "Unavailable");
+      setPill(false, "Unavailable");
       throw results[0].reason;
     }
-    if (gateOpen) return;
     applyStatus(status);
     $("statLikesToday").textContent = fmt(status.likes.today);
     $("statRunsToday").textContent = `${fmt(status.likes.today_runs)} runs today`;
@@ -438,13 +390,13 @@
       toast(force ? "Full token refresh started" : "Token refresh started");
       await refreshStatus();
       await loadView();
-    } catch (e) { if (e.code !== 403) toast(e.message); }
+    } catch (e) { if (e.code !== 401) toast(e.message); }
     finally { buttons.forEach((button) => { button.disabled = !!(lastStatus && lastStatus.worker.refresh_busy); }); }
   }
   $("qaClearCache").addEventListener("click", async () => {
     if (!(await confirmBox("Clear like cache?", "Accounts will be able to like the same players again.", "Clear"))) return;
     try { await api("/api/clear-cache", { method: "POST" }); toast("Like cache cleared"); }
-    catch (e) { if (e.code !== 403) toast(e.message); }
+    catch (e) { if (e.code !== 401) toast(e.message); }
   });
   $("qaNewJob").addEventListener("click", () => { go("jobs"); activateView("jobs"); openJobForm(); });
   $("dashAllHistory").addEventListener("click", () => go("history"));
@@ -612,7 +564,7 @@
   function errorInfo(status, data) {
     const msg = (data && data.error) ? String(data.error) : "";
     if (status === 429) return ["Daily limit reached", "You've used all your requests for today. Come back after midnight.", false];
-    if (status === 403) return ["Access denied", msg || "The API key was rejected.", false];
+    if (status === 401) return ["Signed out", "Your session ended. Sign in again.", false];
     if (/invalid uid/i.test(msg)) return ["Player not found", "Double-check the UID and make sure the right server is selected.", true];
     if (/token cache not ready/i.test(msg)) return ["Server is warming up", "We're still preparing accounts. Please try again in a minute.", true];
     if (status === 504 || status === 408) return ["Request timed out", "The server took too long. Please try again.", true];
@@ -644,7 +596,7 @@
 
     let res, data = null;
     try {
-      const q = new URLSearchParams({ uid, server_name: server, key: API_KEY });
+      const q = new URLSearchParams({ uid, server_name: server });
       res = await fetch(`/like?${q}`, { headers: { Accept: "application/json" } });
       try { data = await res.json(); } catch {}
     } catch {
@@ -662,7 +614,7 @@
     } else {
       const [title, msg, retry] = errorInfo(res.status, data);
       renderError(title, msg, retry);
-      if (res.status === 403) openGate();
+      if (res.status === 401) window.location.href = "/login";
       vibrate([40, 60, 40]);
     }
     output.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
@@ -774,7 +726,7 @@
       await loadView("jobs", true);
       $("jobFormToggle").disabled = false;
       $("jobFormToggle").focus();
-    } catch (err) { if (err.code !== 403) jobError(err.message); }
+    } catch (err) { if (err.code !== 401) jobError(err.message); }
     finally {
       $("jobSubmit").disabled = false;
       $("jobCancel").disabled = false;
@@ -890,7 +842,7 @@
         card.querySelector(".job-logs").hidden = !expanded;
         if (expanded) await loadJobLogs(jobId);
       }
-    } catch (err) { if (err.code !== 403) toast(err.message); }
+    } catch (err) { if (err.code !== 401) toast(err.message); }
     finally {
       btn.disabled = false;
       if (!btn.isConnected && act !== "delete") {
@@ -911,7 +863,7 @@
     try {
       await api(`/api/jobs/${jobId}`, { method: "PATCH", json: { enabled } });
       toast(enabled ? "Job enabled" : "Job paused");
-    } catch (err) { input.checked = !enabled; if (err.code !== 403) toast(err.message); }
+    } catch (err) { input.checked = !enabled; if (err.code !== 401) toast(err.message); }
     finally {
       input.disabled = false;
       await loadView("jobs", true);
@@ -979,7 +931,7 @@
   async function requestHistory() {
     viewErrors.delete("history");
     try { await loadHistory(); }
-    catch (error) { if (error.code !== 403) viewErrors.set("history", error.message); }
+    catch (error) { if (error.code !== 401) viewErrors.set("history", error.message); }
     showViewState("history");
   }
   $("histSearch").addEventListener("input", () => {
@@ -1052,14 +1004,14 @@
       const id = del.dataset.delhist;
       if (!(await confirmBox("Delete record?", "This history entry will be removed.", "Delete"))) return;
       try { await api(`/api/history?id=${id}`, { method: "DELETE" }); toast("Deleted"); await requestHistory(); $("histSearch").focus(); }
-      catch (err) { if (err.code !== 403) toast(err.message); }
+      catch (err) { if (err.code !== 401) toast(err.message); }
     }
   });
 
   $("wipeHistory").addEventListener("click", async () => {
     if (!(await confirmBox("Wipe all history?", "Every recorded like run will be permanently deleted. Jobs are kept.", "Wipe"))) return;
     try { await api("/api/history?all=1", { method: "DELETE" }); toast("History wiped"); hist.page = 1; await requestHistory(); }
-    catch (err) { if (err.code !== 403) toast(err.message); }
+    catch (err) { if (err.code !== 401) toast(err.message); }
   });
 
   // ============================================================ ACCOUNTS
@@ -1285,19 +1237,19 @@
     an.weekKey = event.target.value;
     an.kind = "week";
     try { await loadAnalyticsPeriod("week", an.weekKey); }
-    catch (error) { if (error.code !== 403) toast(error.message); }
+    catch (error) { if (error.code !== 401) toast(error.message); }
   });
   $("anMonthSelect").addEventListener("change", async (event) => {
     an.monthKey = event.target.value;
     an.kind = "month";
     try { await loadAnalyticsPeriod("month", an.monthKey); }
-    catch (error) { if (error.code !== 403) toast(error.message); }
+    catch (error) { if (error.code !== 401) toast(error.message); }
   });
   $("anUidBody").addEventListener("click", (event) => {
     const row = event.target.closest("[data-uid]");
     if (!row) return;
     loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
-      if (error.code !== 403) toast(error.message);
+      if (error.code !== 401) toast(error.message);
     });
   });
   $("anUidBody").addEventListener("keydown", (event) => {
@@ -1306,7 +1258,7 @@
     if (!row) return;
     event.preventDefault();
     loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
-      if (error.code !== 403) toast(error.message);
+      if (error.code !== 401) toast(error.message);
     });
   });
   $("anUidClose").addEventListener("click", () => {
@@ -1354,18 +1306,10 @@
   }
 
   // ============================================================ SETTINGS
-  function renderKeyDisplay() {
-    $("apiKeyDisplay").textContent = keyRevealed ? API_KEY : "•".repeat(Math.max(6, API_KEY.length));
-    $("keyReveal").setAttribute("aria-label", keyRevealed ? "Hide API key" : "Show API key");
-    $("keyReveal").setAttribute("aria-pressed", String(keyRevealed));
-  }
-  $("keyReveal").addEventListener("click", () => { keyRevealed = !keyRevealed; renderKeyDisplay(); });
-  $("keyCopy").addEventListener("click", () => copy(API_KEY, "API key copied"));
   $("copyExample").addEventListener("click", () => copy($("exampleUrl").textContent, "URL copied"));
 
   async function loadSettings() {
     $("baseUrl").textContent = BASE_URL;
-    renderKeyDisplay();
     const s = await api("/api/status");
     applyStatus(s);
     $("dailyLimit").textContent = `${fmt(s.daily_limit)} / day / IP`;
@@ -1376,19 +1320,19 @@
   $("dzClearCache").addEventListener("click", async () => {
     if (!(await confirmBox("Clear like cache?", "Accounts will be able to like the same players again.", "Clear"))) return;
     try { await api("/api/clear-cache", { method: "POST" }); toast("Like cache cleared"); }
-    catch (e) { if (e.code !== 403) toast(e.message); }
+    catch (e) { if (e.code !== 401) toast(e.message); }
   });
   $("dzResetQuotas").addEventListener("click", async () => {
     if (!(await confirmBox("Reset IP quotas?", "All per-IP daily counters go back to zero.", "Reset"))) return;
     try { await api("/api/reset-quotas", { method: "POST" }); toast("Quotas reset"); }
-    catch (e) { if (e.code !== 403) toast(e.message); }
+    catch (e) { if (e.code !== 401) toast(e.message); }
   });
   $("dzWipeHistory").addEventListener("click", () => $("wipeHistory").click());
 
   // ============================================================ polling
   let pollTick = 0;
   setInterval(() => {
-    if (document.hidden || gateOpen) return;
+    if (document.hidden) return;
     pollTick++;
     if (currentView === "dashboard" && pollTick % 3 === 0) loadView();
     if (currentView === "analytics" && pollTick % 3 === 0) loadView();
@@ -1403,11 +1347,10 @@
   window.addEventListener("offline", () => setPill(false, "Offline"));
 
   // ------------------------------------------------------------ boot
-  updateKeyDependent();
+  updateAccessLinks();
   $("pageTitle").tabIndex = -1;
   setKind("interval");
   setLogsLive(true);
-  if (!API_KEY) openGate();
   activateView(routeFromHash());
   if (currentView !== "dashboard" && currentView !== "settings") refreshStatus();
 })();
