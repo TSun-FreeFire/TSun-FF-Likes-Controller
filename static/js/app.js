@@ -1277,6 +1277,15 @@
     if (logsAuto) loadView("logs");
   });
   $("logLevel").addEventListener("change", renderLogs);
+  $("logCopy").addEventListener("click", () => {
+    const level = $("logLevel").value;
+    const rows = level ? logBuffer.filter((l) => l.level === level) : logBuffer;
+    if (!rows.length) { toast("No log lines to copy"); return; }
+    const text = rows.slice(0, 50).map((l) =>
+      `${new Date(l.ts * 1000).toLocaleString()} [${l.level}] ${l.src || "app"}: ${l.msg}`
+    ).join("\n");
+    copy(text, "Copied latest 50 log lines");
+  });
   $("logClear").addEventListener("click", () => {
     setLogsLive(false);
     logBuffer = [];
