@@ -112,7 +112,7 @@ code{font-family:var(--mono);font-size:12.5px}
 .topbar{
   position:sticky;top:0;z-index:40;
   display:flex;align-items:center;justify-content:space-between;gap:12px;
-  margin-left:var(--sidebar-width);height:52px;padding:0 20px;
+  margin-left:var(--sidebar-width);height:52px;padding:0 max(20px,calc((100% - var(--sidebar-width) - 1400px) / 2));
   background:var(--vibrancy);
   -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
   border-bottom:1px solid rgba(255,255,255,.08);
@@ -130,7 +130,7 @@ code{font-family:var(--mono);font-size:12.5px}
 .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
 
 /* ---------- layout ---------- */
-#main{margin-left:var(--sidebar-width);padding:24px 24px 8px;display:flex;flex-direction:column;gap:18px;max-width:1400px}
+#main{margin-left:max(var(--sidebar-width),calc((100% + var(--sidebar-width) - 1400px) / 2));padding:24px 24px 8px;display:flex;flex-direction:column;gap:18px;max-width:1400px}
 .view{display:flex;flex-direction:column;gap:18px}
 .view>*{animation:rise var(--t-view) var(--ease) both}
 .view>*:nth-child(2){animation-delay:.04s}
@@ -147,7 +147,7 @@ code{font-family:var(--mono);font-size:12.5px}
 .grid-2,.account-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .analytics-grid{grid-template-columns:1.35fr 1fr}
 footer{
-  margin-left:var(--sidebar-width);padding:20px 24px 26px;
+  margin-left:var(--sidebar-width);padding:20px max(24px,calc((100% - var(--sidebar-width) - 1400px) / 2)) 26px;
   display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
   font-size:12px;color:var(--subtle);border-top:1px solid rgba(255,255,255,.06);
 }
@@ -203,6 +203,7 @@ footer{
 .btn.danger:hover{background:rgba(255,69,58,.26)}
 .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .btn-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.btn-grid > .btn:last-child:nth-child(odd){grid-column:1/-1;justify-self:center;width:calc(50% - 5px)}
 .btn-grid .btn{min-height:40px}
 .btn-grid svg{width:16px;height:16px}
 .btn-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
@@ -304,7 +305,7 @@ footer{
 .chip input:focus-visible + .chip-body{box-shadow:var(--focus)}
 
 /* ---------- send view ---------- */
-#view-send{max-width:920px;width:100%}
+#view-send{max-width:920px;width:100%;margin-inline:auto}
 .hero{padding:6px 2px 0}
 .eyebrow{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--accent)}
 .spinner{
