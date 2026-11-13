@@ -58,6 +58,11 @@ LIKE_API_SKIP_THRESHOLD = 210
 
 APP_VERSION = "3.0.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PWA_DIR = os.path.join(BASE_DIR, "static", "pwa")
+# PWA assets must load before sign-in so the app can install from any page.
+PUBLIC_ENDPOINTS = frozenset({"login", "pwa_manifest", "pwa_service_worker", "pwa_asset"})
 SERVER_GROUPS = [
     {"file": "account_pk.txt", "servers": ["PK", "BD", "RU"], "label": "PK / BD / RU"},
     {"file": "account_ind.txt", "servers": ["IND"], "label": "IND"},
@@ -161,7 +166,7 @@ def _require_owner():
         app.config["SESSION_COOKIE_SECURE"] = request.is_secure
     else:
         app.config["SESSION_COOKIE_SECURE"] = COOKIE_SECURE_MODE in ("1", "true", "yes", "on")
-    if request.endpoint == "login" or session.get("owner") is True:
+    if request.endpoint in PUBLIC_ENDPOINTS or session.get("owner") is True:
         return None
     if _wants_json():
         return jsonify({"error": "Authentication required"}), 401
@@ -203,6 +208,28 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/manifest.webmanifest", methods=["GET"])
+def pwa_manifest():
+    resp = send_from_directory(PWA_DIR, "manifest.webmanifest", mimetype="application/manifest+json")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+@app.route("/sw.js", methods=["GET"])
+def pwa_service_worker():
+    resp = send_from_directory(PWA_DIR, "sw.js", mimetype="text/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.route("/pwa/<path:filename>", methods=["GET"])
+def pwa_asset(filename):
+    resp = send_from_directory(PWA_DIR, filename)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 @app.route("/", methods=["GET"])
