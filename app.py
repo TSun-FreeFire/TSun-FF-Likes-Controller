@@ -61,8 +61,10 @@ VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PWA_DIR = os.path.join(BASE_DIR, "static", "pwa")
-# PWA assets must load before sign-in so the app can install from any page.
-PUBLIC_ENDPOINTS = frozenset({"login", "pwa_manifest", "pwa_service_worker", "pwa_asset"})
+# PWA assets and share links must load without an owner session.
+PUBLIC_ENDPOINTS = frozenset({
+    "login", "pwa_manifest", "pwa_service_worker", "pwa_asset", "share_page",
+})
 SERVER_GROUPS = [
     {"file": "account_pk.txt", "servers": ["PK", "BD", "RU"], "label": "PK / BD / RU"},
     {"file": "account_ind.txt", "servers": ["IND"], "label": "IND"},
@@ -137,6 +139,55 @@ def _record_failed_login(ip):
         _LOGIN_ATTEMPTS[ip] = (count + 1, window_start)
 
 
+def _share_bars(items, label_for):
+    items = items[-12:]
+    peak = max([int(item.get("likes") or 0) for item in items] + [1])
+    bars = []
+    for item in items:
+        likes = int(item.get("likes") or 0)
+        label = label_for(item)
+        bars.append({
+            "label": label, "full": item.get("label") or label, "likes": likes,
+            "pct": round(likes * 100 / peak) if likes else 0,
+        })
+    return bars
+
+
+def _share_view(uid, server, data):
+    def month_label(item):
+        try:
+            return datetime.strptime(item.get("key") or "", "%Y-%m").strftime("%b")
+        except ValueError:
+            return (item.get("label") or "")[:3]
+
+    def day(ts):
+        return datetime.fromtimestamp(ts, store.PK_TZ).strftime("%d %b %Y") if ts else "—"
+
+    player = (data.get("player") or "").strip()
+    initial = re.search(r"[A-Za-z0-9]", player)
+    return {
+        "player": player or f"UID {uid}",
+        "initial": initial.group(0).upper() if initial else "?",
+        "uid": uid, "server": server or "",
+        "all_time": int(data.get("all_time") or 0), "today": int(data.get("today") or 0),
+        "week": int(data.get("week") or 0), "period15": int(data.get("period15") or 0),
+        "month": int(data.get("month") or 0), "runs": int(data.get("runs") or 0),
+        "first": day(data.get("first_ts")), "last": day(data.get("last_ts")),
+        "month_bars": _share_bars(data.get("months") or [], month_label),
+        "week_bars": _share_bars(data.get("weeks") or [], lambda item: item.get("label") or ""),
+        "has_data": bool(data.get("runs")),
+        "generated": datetime.now(store.PK_TZ).strftime("%d %b %Y · %H:%M PKT"),
+    }
+
+
+@app.template_filter("num")
+def _fmt_num(value):
+    try:
+        return f"{int(value):,}"
+    except (TypeError, ValueError):
+        return "0"
+
+
 def _wants_json():
     if request.path.startswith("/api/") or request.path == "/like":
         return True
@@ -208,6 +259,26 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/share/<uid>", methods=["GET"])
+def share_page(uid):
+    server = (request.args.get("server") or "").strip().upper()
+    if not _UID_RE.match(uid) or (server and server not in VALID_SERVERS):
+        return render_template("share.html", error="This share link is invalid. Ask the sender for a new one."), 404
+    server = server or None
+    try:
+        report = store.analytics_uid(uid, server)
+    except Exception as exc:
+        print(f"⚠️ share report failed for UID {uid}: {exc}")
+        return render_template("share.html", error="Player data is temporarily unavailable. Try again in a moment."), 503
+    resp = app.make_response(render_template(
+        "share.html", data=_share_view(uid, server, report),
+        og_image=request.url_root.rstrip("/") + "/pwa/icon-512.png",
+    ))
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
 
 
 @app.route("/manifest.webmanifest", methods=["GET"])
@@ -1164,6 +1235,24 @@ def api_analytics_period():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(data)
+
+
+@api.route("/share", methods=["POST"])
+def api_share():
+    payload = request.get_json(silent=True) or {}
+    uid = str(payload.get("uid") or "").strip()
+    server = str(payload.get("server") or "").strip().upper()
+    if not _UID_RE.match(uid):
+        return jsonify({"error": "A valid UID is required"}), 400
+    if server and server not in VALID_SERVERS:
+        return jsonify({"error": "Unknown server"}), 400
+    suffix = f"?server={urllib.parse.quote(server)}" if server else ""
+    return jsonify({
+        "url": url_for("share_page", uid=uid, _external=True) + suffix,
+        "path": url_for("share_page", uid=uid) + suffix,
+        "uid": uid,
+        "server": server or None,
+    })
 
 
 @api.route("/analytics/uid")

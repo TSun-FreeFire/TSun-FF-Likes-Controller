@@ -1261,6 +1261,22 @@
       if (error.code !== 401) toast(error.message);
     });
   });
+  $("anUidShare").addEventListener("click", async () => {
+    if (!an.uid) { toast("Select a player first"); return; }
+    let share;
+    try {
+      share = await api("/api/share", { method: "POST", json: { uid: an.uid.uid, server: an.uid.server } });
+    } catch (error) {
+      if (error.code !== 401) toast(error.message);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(share.url);
+      toast("Share link copied");
+    } catch {
+      window.prompt("Copy this share link", share.url);
+    }
+  });
   $("anUidClose").addEventListener("click", () => {
     an.uid = null;
     $("anUidCard").hidden = true;
