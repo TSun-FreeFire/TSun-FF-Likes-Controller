@@ -140,7 +140,6 @@ def _record_failed_login(ip):
 
 
 def _share_bars(items, label_for):
-    items = items[-12:]
     peak = max([int(item.get("likes") or 0) for item in items] + [1])
     bars = []
     for item in items:
@@ -163,6 +162,12 @@ def _share_view(uid, server, data):
     def day(ts):
         return datetime.fromtimestamp(ts, store.PK_TZ).strftime("%d %b %Y") if ts else "—"
 
+    def daily_label(item):
+        try:
+            return datetime.strptime(item.get("key") or "", "%Y-%m-%d").strftime("%d")
+        except ValueError:
+            return (item.get("label") or "")[:2]
+
     player = (data.get("player") or "").strip()
     initial = re.search(r"[A-Za-z0-9]", player)
     return {
@@ -174,7 +179,7 @@ def _share_view(uid, server, data):
         "month": int(data.get("month") or 0), "runs": int(data.get("runs") or 0),
         "first": day(data.get("first_ts")), "last": day(data.get("last_ts")),
         "month_bars": _share_bars(data.get("months") or [], month_label),
-        "week_bars": _share_bars(data.get("weeks") or [], lambda item: item.get("label") or ""),
+        "day_bars": _share_bars(data.get("days") or [], daily_label),
         "has_data": bool(data.get("runs")),
         "generated": datetime.now(store.PK_TZ).strftime("%d %b %Y · %H:%M PKT"),
     }

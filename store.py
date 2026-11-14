@@ -459,7 +459,7 @@ def analytics_period(kind, key):
     }
 
 
-def analytics_uid(uid, server=None, months=12, weeks=12, now=None):
+def analytics_uid(uid, server=None, months=12, days=14, now=None):
     periods = _current_periods(now)
     starts = [periods[key][0].timestamp() for key in ("today", "week", "period15", "month")]
     clause = "uid = %s"
@@ -497,13 +497,12 @@ def analytics_uid(uid, server=None, months=12, weeks=12, now=None):
             "start_ts": start.timestamp(), "end_ts": end.timestamp(),
         })
     today = (now or datetime.now(PK_TZ)).date()
-    week_windows = []
-    for index in range(max(1, int(weeks))):
-        start = _day_start(_week_start(today - timedelta(days=7 * index)))
-        end = start + timedelta(days=7)
-        week_windows.append({
+    day_windows = []
+    for index in range(max(1, int(days))):
+        start = _day_start(today - timedelta(days=index))
+        day_windows.append({
             "key": start.date().strftime("%Y-%m-%d"), "label": start.strftime("%d %b"),
-            "start_ts": start.timestamp(), "end_ts": end.timestamp(),
+            "start_ts": start.timestamp(), "end_ts": (start + timedelta(days=1)).timestamp(),
         })
     payload = query(
         f"""WITH windows AS (
@@ -522,7 +521,7 @@ def analytics_uid(uid, server=None, months=12, weeks=12, now=None):
                              FROM sums s), '[]'::jsonb) AS months""",
         (Json(windows),) + tuple(join_args), fetch="one",
     ) or {}
-    weekly = query(
+    daily = query(
         f"""WITH windows AS (
                 SELECT * FROM jsonb_to_recordset(%s::jsonb)
                 AS w(key text, label text, start_ts double precision, end_ts double precision)
@@ -536,8 +535,8 @@ def analytics_uid(uid, server=None, months=12, weeks=12, now=None):
                 GROUP BY w.key, w.label, w.start_ts, w.end_ts
             )
             SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
-                             FROM sums s), '[]'::jsonb) AS weeks""",
-        (Json(week_windows),) + tuple(join_args), fetch="one",
+                             FROM sums s), '[]'::jsonb) AS days""",
+        (Json(day_windows),) + tuple(join_args), fetch="one",
     ) or {}
     return {
         "uid": str(uid),
@@ -559,14 +558,14 @@ def analytics_uid(uid, server=None, months=12, weeks=12, now=None):
             "likes": _to_int(item["likes"]),
             "runs": _to_int(item["runs"]),
         } for item in payload.get("months") or []],
-        "weeks": [{
+        "days": [{
             "key": item["key"],
             "label": item["label"],
             "start": item["start_ts"],
             "end": item["end_ts"],
             "likes": _to_int(item["likes"]),
             "runs": _to_int(item["runs"]),
-        } for item in weekly.get("weeks") or []],
+        } for item in daily.get("days") or []],
     }
 
 
