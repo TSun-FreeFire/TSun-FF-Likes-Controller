@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="217" height="286" viewBox="149 106 217 286" fill="none">
+  <title>TSun FF flame mark</title>
+  <desc>Orange, red, and yellow flame emblem with a sharp lightning-like negative-space center.</desc>
+  <defs>
+    <linearGradient id="mainFlame" x1="210" y1="116" x2="265" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF33B"/>
+      <stop offset="0.19" stop-color="#FFB900"/>
+      <stop offset="0.43" stop-color="#FF6411"/>
+      <stop offset="0.72" stop-color="#F12B1E"/>
+      <stop offset="1" stop-color="#B90E2B"/>
+    </linearGradient>
+    <linearGradient id="rightFlame" x1="291" y1="204" x2="332" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD52A"/>
+      <stop offset="0.35" stop-color="#FF8B0B"/>
+      <stop offset="0.72" stop-color="#F33A16"/>
+      <stop offset="1" stop-color="#B9142B"/>
+    </linearGradient>
+    <linearGradient id="goldTongue" x1="240" y1="122" x2="260" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF44A"/>
+      <stop offset="0.52" stop-color="#FFC51C"/>
+      <stop offset="1" stop-color="#FF6C0A"/>
+    </linearGradient>
+    <linearGradient id="leftRidge" x1="173" y1="207" x2="223" y2="349" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A0B"/>
+      <stop offset="0.48" stop-color="#F34216"/>
+      <stop offset="1" stop-color="#CF1428"/>
+    </linearGradient>
+    <linearGradient id="rightRidge" x1="307" y1="210" x2="340" y2="345" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE33B"/>
+      <stop offset="0.48" stop-color="#FF8A0A"/>
+      <stop offset="1" stop-color="#E52320"/>
+    </linearGradient>
+    <linearGradient id="baseRed" x1="204" y1="290" x2="272" y2="382" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F52A20"/>
+      <stop offset="1" stop-color="#B90C2E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main left flame body; the angular interior edge forms the central cutout. -->
+  <path d="M249 119
+    C253 124 258 130 263 138
+    C273 154 279 171 279 184
+    C279 197 273 208 264 218
+    L205 278
+    L252 325
+    L290 288
+    C297 294 301 305 301 315
+    C301 327 296 337 289 344
+    L252 380
+    L174 307
+    C166 297 163 286 163 274
+    C163 253 171 231 185 213
+    C195 200 208 188 220 179
+    C217 190 217 199 222 205
+    C226 202 230 195 234 186
+    C245 164 251 141 249 119 Z"
+    fill="url(#mainFlame)"/>
+
+  <!-- Separate right-hand flame ribbon. -->
+  <path d="M303 203
+    L286 220
+    L229 277
+    L254 301
+    L299 256
+    C310 267 316 280 318 294
+    C320 314 312 337 293 355
+    C313 350 332 336 344 316
+    C352 302 355 286 352 270
+    C348 247 331 222 303 203 Z"
+    fill="url(#rightFlame)"/>
+
+  <!-- Bright inner tongue on the upper flame. -->
+  <path d="M249 120
+    C264 132 276 151 278 170
+    C281 190 270 205 253 220
+    L230 243
+    L221 233
+    C234 214 244 192 249 170
+    C252 151 252 134 249 120 Z"
+    fill="url(#goldTongue)" opacity=".92"/>
+
+  <!-- Warm outer sweep along the left side. -->
+  <path d="M220 179
+    C202 193 184 212 173 235
+    C163 256 160 279 169 297
+    C178 316 204 338 230 361
+    C204 345 181 326 170 307
+    C159 287 160 264 168 244
+    C179 217 197 194 220 179 Z"
+    fill="url(#leftRidge)" opacity=".74"/>
+
+  <!-- Golden-orange highlight following the outside of the right ribbon. -->
+  <path d="M303 203
+    C324 219 341 242 349 265
+    C356 286 352 309 338 328
+    C329 340 315 349 301 354
+    C319 337 330 317 332 296
+    C334 268 320 234 303 203 Z"
+    fill="url(#rightRidge)" opacity=".76"/>
+
+  <!-- Deep red lower edge gives the pointed base its layered finish. -->
+  <path d="M165 276
+    C169 302 191 324 218 347
+    L252 380
+    L289 344
+    C279 359 265 372 252 380
+    C224 357 193 329 177 309
+    C169 298 165 287 165 276 Z"
+    fill="url(#baseRed)" opacity=".68"/>
+</svg>

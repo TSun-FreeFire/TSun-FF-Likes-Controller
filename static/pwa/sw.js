@@ -1,7 +1,13 @@
 /* TSun Controller service worker: caches the shell assets, never the data. */
-const VERSION = "tsun-v1";
+const VERSION = "tsun-v2";
 const OFFLINE_URL = "/pwa/offline.html";
-const PRECACHE = [OFFLINE_URL, "/manifest.webmanifest", "/pwa/icon-192.png", "/pwa/icon-512.png"];
+const PRECACHE = [
+  OFFLINE_URL,
+  "/manifest.webmanifest",
+  "/pwa/tsun-ff-logo.svg",
+  "/pwa/icon-192.png",
+  "/pwa/icon-512.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
