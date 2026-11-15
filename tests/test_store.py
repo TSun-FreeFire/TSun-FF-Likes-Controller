@@ -8,7 +8,7 @@ import sys
 import os
 import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch, MagicMock
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
@@ -49,54 +49,30 @@ class TestComputeNextRun(unittest.TestCase):
         assert store.compute_next_run("interval", 4320, "09:00", from_ts=base) == base + 4320 * 60
 
     def test_daily_before_and_after_run_time(self):
-        fixed = datetime(2026, 1, 5, 8, 0, 0)
+        base = datetime(2026, 1, 5, 8, 0, tzinfo=store.PK_TZ).timestamp()
+        expected = datetime(2026, 1, 5, 9, 0, tzinfo=store.PK_TZ).timestamp()
+        assert store.compute_next_run("daily", 60, "09:00", from_ts=base) == expected
 
-        class FixedNow:
-            @classmethod
-            def now(cls):
-                return fixed
-
-        with patch.object(store.time, "time", return_value=fixed.timestamp()), \
-             patch.object(store, "datetime", FixedNow):
-            assert store.compute_next_run("daily", 60, "09:00") == datetime(2026, 1, 5, 9, 0).timestamp()
-
-        fixed = datetime(2026, 1, 5, 10, 0, 0)
-
-        class FixedNowLater:
-            @classmethod
-            def now(cls):
-                return fixed
-
-        with patch.object(store.time, "time", return_value=fixed.timestamp()), \
-             patch.object(store, "datetime", FixedNowLater):
-            assert store.compute_next_run("daily", 60, "09:00") == datetime(2026, 1, 6, 9, 0).timestamp()
+        base = datetime(2026, 1, 5, 10, 0, tzinfo=store.PK_TZ).timestamp()
+        expected = datetime(2026, 1, 6, 9, 0, tzinfo=store.PK_TZ).timestamp()
+        assert store.compute_next_run("daily", 60, "09:00", from_ts=base) == expected
 
     def test_daily_with_seconds(self):
-        fixed = datetime(2026, 1, 5, 19, 45, 0)
-
-        class FixedNow:
-            @classmethod
-            def now(cls):
-                return fixed
-
-        with patch.object(store.time, "time", return_value=fixed.timestamp()), \
-             patch.object(store, "datetime", FixedNow):
-            # candidate (19:45:45) is more than 30s after base (19:45:00), so it
-            # stays today instead of rolling to the next day
-            assert store.compute_next_run("daily", 60, "19:45:45") == datetime(2026, 1, 5, 19, 45, 45).timestamp()
+        base = datetime(2026, 1, 5, 19, 45, 0, tzinfo=store.PK_TZ).timestamp()
+        expected = datetime(2026, 1, 5, 19, 45, 45, tzinfo=store.PK_TZ).timestamp()
+        assert store.compute_next_run("daily", 60, "19:45:45", from_ts=base) == expected
 
     def test_daily_invalid_time_falls_back_to_0900(self):
-        fixed = datetime(2026, 1, 5, 8, 0, 0)
+        base = datetime(2026, 1, 5, 8, 0, tzinfo=store.PK_TZ).timestamp()
+        expected = datetime(2026, 1, 5, 9, 0, tzinfo=store.PK_TZ).timestamp()
+        assert store.compute_next_run("daily", 60, "25:00", from_ts=base) == expected
+        assert store.compute_next_run("daily", 60, "", from_ts=base) == expected
 
-        class FixedNow:
-            @classmethod
-            def now(cls):
-                return fixed
-
-        with patch.object(store.time, "time", return_value=fixed.timestamp()), \
-             patch.object(store, "datetime", FixedNow):
-            assert store.compute_next_run("daily", 60, "25:00") == datetime(2026, 1, 5, 9, 0).timestamp()
-            assert store.compute_next_run("daily", 60, "") == datetime(2026, 1, 5, 9, 0).timestamp()
+    def test_daily_pk_time_with_utc_server(self):
+        base = datetime(2026, 1, 5, 23, 0, tzinfo=timezone.utc).timestamp()
+        expected = datetime(2026, 1, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+        with patch.dict(os.environ, {"TZ": "UTC"}):
+            assert store.compute_next_run("daily", 60, "05:00", from_ts=base) == expected
 
 
 class TestDailyRegex(unittest.TestCase):

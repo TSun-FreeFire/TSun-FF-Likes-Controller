@@ -610,7 +610,7 @@ def compute_next_run(kind, interval_minutes, daily_time, from_ts=None):
         hour = int(match.group(1)) if match else 9
         minute = int(match.group(2)) if match else 0
         second = int(match.group(3) or 0) if match else 0
-        now = datetime.now()
+        now = datetime.fromtimestamp(base, PK_TZ)
         candidate = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
         if candidate.timestamp() <= base + 30:
             candidate += timedelta(days=1)

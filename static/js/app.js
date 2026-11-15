@@ -817,7 +817,7 @@
   });
 
   function scheduleText(job) {
-    if (job.kind === "daily") return `daily at ${esc(job.daily_time)}`;
+    if (job.kind === "daily") return `daily at ${esc(job.daily_time)} PKT`;
     const m = job.interval_minutes;
     if (m % 1440 === 0) return `every ${m / 1440 === 1 ? "" : m / 1440 + " "}day${m / 1440 > 1 ? "s" : ""}`;
     if (m % 60 === 0) return `every ${m / 60 === 1 ? "" : m / 60 + " "}hour${m / 60 > 1 ? "s" : ""}`;
