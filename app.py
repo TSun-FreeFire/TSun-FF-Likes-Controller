@@ -153,11 +153,11 @@ def _share_bars(items, label_for):
 
 
 def _share_view(uid, server, data):
-    def month_label(item):
+    def week_label(item):
         try:
-            return datetime.strptime(item.get("key") or "", "%Y-%m").strftime("%b")
+            return datetime.strptime(item.get("key") or "", "%Y-%m-%d").strftime("%d/%m")
         except ValueError:
-            return (item.get("label") or "")[:3]
+            return (item.get("label") or "")[:5]
 
     def day(ts):
         return datetime.fromtimestamp(ts, store.PK_TZ).strftime("%d %b %Y") if ts else "—"
@@ -178,7 +178,7 @@ def _share_view(uid, server, data):
         "week": int(data.get("week") or 0), "period15": int(data.get("period15") or 0),
         "month": int(data.get("month") or 0), "runs": int(data.get("runs") or 0),
         "first": day(data.get("first_ts")), "last": day(data.get("last_ts")),
-        "month_bars": _share_bars(data.get("months") or [], month_label),
+        "week_bars": _share_bars(data.get("weeks") or [], week_label),
         "day_bars": _share_bars(data.get("days") or [], daily_label),
         "has_data": bool(data.get("runs")),
         "generated": datetime.now(store.PK_TZ).strftime("%d %b %Y · %H:%M PKT"),
@@ -1374,6 +1374,25 @@ def _validate_job_payload(data, partial=False):
         if max_runs < 0 or max_runs > 10000:
             return None, (jsonify({"error": "max_runs must be 0-10000 (0 = unlimited)"}), 400)
         fields["max_runs"] = max_runs
+    if "target_likes" in data:
+        try:
+            target_likes = int(data.get("target_likes") or 0)
+        except (TypeError, ValueError):
+            return None, (jsonify({"error": "target_likes must be an integer"}), 400)
+        if target_likes < 0 or target_likes > 100000000:
+            return None, (jsonify({"error": "target_likes must be 0-100000000 (0 = unlimited)"}), 400)
+        fields["target_likes"] = target_likes
+    if "expires_at" in data:
+        raw = data.get("expires_at")
+        if raw in (None, ""):
+            fields["expires_at"] = None
+        else:
+            try:
+                day = datetime.strptime(str(raw).strip(), "%Y-%m-%d")
+            except ValueError:
+                return None, (jsonify({"error": "expires_at must be a date (YYYY-MM-DD)"}), 400)
+            fields["expires_at"] = day.replace(
+                hour=23, minute=59, second=59, tzinfo=store.PK_TZ).timestamp()
     if "enabled" in data:
         fields["enabled"] = 1 if data.get("enabled") else 0
     if "note" in data:

@@ -34,6 +34,8 @@
       pause: '<path d="M8 5v14M16 5v14"/>',
       refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/>',
       trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
+      heart: '<path d="M12 20.5C6.7 17 3 13.7 3 10.4 3 7.9 5 6.2 7.3 6.2c1.8 0 3.3.9 4 2.2h1.4c.7-1.3 2.2-2.2 4-2.2 2.3 0 4.3 1.7 4.3 4.2 0 3.3-3.7 6.6-9 10.1z"/>',
+      calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>',
     };
     return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
   };
@@ -159,6 +161,12 @@
     return new Date(ts * 1000).toLocaleDateString(undefined, {
       month: "short", day: "numeric", year: "numeric",
     });
+  }
+  function toDateInput(ts) {
+    if (!ts) return "";
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date(ts * 1000));
   }
   function fmtUptime(s) {
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -654,6 +662,8 @@
     $("jobInterval").max = "4320";
     $("jobDaily").value = "09:00";
     $("jobMaxRuns").value = 0;
+    $("jobTargetLikes").value = 0;
+    $("jobExpiry").value = "";
     $("jobEnabled").checked = true;
     $("jobFormToggle").focus();
   }
@@ -708,6 +718,8 @@
       interval_minutes: intervalMinutes,
       daily_time: $("jobDaily").value || "09:00",
       max_runs: Number($("jobMaxRuns").value) || 0,
+      target_likes: Number($("jobTargetLikes").value) || 0,
+      expires_at: $("jobExpiry").value || "",
       enabled: $("jobEnabled").checked,
       note: $("jobNote").value.trim(),
     };
@@ -769,6 +781,9 @@
         ? `${j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—"} <span class="muted small">${timeAgo(j.last_run)}</span>`
         : '<span class="muted small">never run</span>';
       const runsHtml = `${fmt(j.runs_done)}${j.max_runs > 0 ? ` / ${fmt(j.max_runs)}` : ""}`;
+      const targetHtml = j.target_likes > 0 ? `<span class="badge info">${icon("heart")} stop @ ${fmt(j.target_likes)}</span>` : "";
+      const expired = j.expires_at && (Date.now() / 1000) >= j.expires_at;
+      const expiryHtml = j.expires_at ? `<span class="badge ${expired ? "warn" : "info"}">${icon("calendar")} ${expired ? "expired" : "expires"} ${fmtDay(j.expires_at)}</span>` : "";
       return `<div class="job-card ${j.enabled ? "" : "paused"}" data-job="${j.id}">
         <div class="job-top">
           <div>
@@ -782,6 +797,8 @@
         </div>
         <div class="job-meta">
           <span class="badge info">${icon("clock")} ${scheduleText(j)}</span>
+          ${targetHtml}
+          ${expiryHtml}
           ${j.enabled ? "" : '<span class="badge warn">paused</span>'}
           ${j.running ? '<span class="badge success">running</span>' : ""}
         </div>
@@ -878,6 +895,8 @@
     $("jobUid").value = j.uid;
     $("jobServer").value = j.server;
     $("jobMaxRuns").value = j.max_runs || 0;
+    $("jobTargetLikes").value = j.target_likes || 0;
+    $("jobExpiry").value = toDateInput(j.expires_at);
     $("jobNote").value = j.note || "";
     $("jobEnabled").checked = !!j.enabled;
     setKind(j.kind);

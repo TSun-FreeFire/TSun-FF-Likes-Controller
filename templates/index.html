@@ -262,6 +262,16 @@
           <p class="hint">0 = run forever. Job auto-disables at the limit.</p>
         </div>
         <div class="field">
+          <label class="label" for="jobTargetLikes">Stop at likes</label>
+          <div class="input-wrap small"><input id="jobTargetLikes" type="number" min="0" max="100000000" value="0" placeholder="0"></div>
+          <p class="hint">0 = no limit. Auto-stops once the account's total likes reach this.</p>
+        </div>
+        <div class="field">
+          <label class="label" for="jobExpiry">Expiry date <span class="muted">(optional)</span></label>
+          <div class="input-wrap small"><input id="jobExpiry" type="date"></div>
+          <p class="hint">Job auto-stops after this date. Leave empty for no expiry.</p>
+        </div>
+        <div class="field">
           <label class="label" for="jobNote">Note <span class="muted">(optional)</span></label>
           <div class="input-wrap small"><input id="jobNote" type="text" maxlength="200" placeholder="Anything worth remembering"></div>
         </div>

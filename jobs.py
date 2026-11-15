@@ -74,11 +74,19 @@ def _execute_job(job, manual=False):
         refreshed = store.get_job(job_id) or {}
         max_runs = int(refreshed.get("max_runs") or 0)
         runs_done = int(refreshed.get("runs_done") or 0)
-        auto_disabled = False
-        if max_runs > 0 and runs_done >= max_runs and refreshed.get("enabled"):
+        target_likes = int(refreshed.get("target_likes") or 0)
+        after_total = int((data or {}).get("LikesafterCommand") or 0)
+        expires_at = refreshed.get("expires_at")
+        stop_reason = None
+        if max_runs > 0 and runs_done >= max_runs:
+            stop_reason = f"after {runs_done}/{max_runs} runs"
+        elif target_likes > 0 and ok and after_total >= target_likes:
+            stop_reason = f"account reached {after_total}/{target_likes} likes"
+        elif expires_at and time.time() >= float(expires_at):
+            stop_reason = "expiry date reached"
+        if stop_reason and refreshed.get("enabled"):
             store.update_job(job_id, enabled=0)
-            auto_disabled = True
-            log_event(f"{label} auto-disabled after {runs_done}/{max_runs} runs", "warn")
+            log_event(f"{label} auto-disabled — {stop_reason}", "warn")
 
         log_event(
             f"{label} finished in {duration:.1f}s — "
@@ -100,6 +108,8 @@ def run_job_now(job_id):
     job = store.get_job(job_id)
     if not job:
         return False, "job not found"
+    if job.get("expires_at") and time.time() >= float(job["expires_at"]):
+        return False, "job has expired"
     if is_running(job_id):
         return False, "job is already running"
     threading.Thread(target=_execute_job, args=(job, True), daemon=True).start()
@@ -107,6 +117,8 @@ def run_job_now(job_id):
 
 
 def _tick():
+    for job_id in store.expire_jobs():
+        log_event(f"job #{job_id} auto-disabled — expiry date reached", "warn")
     due = store.due_jobs()
     if not due:
         return

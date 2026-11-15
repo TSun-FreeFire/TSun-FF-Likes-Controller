@@ -208,6 +208,71 @@ class TestUpdateJob(unittest.TestCase):
         assert "nope" not in sql
 
 
+class TestJobLimits(unittest.TestCase):
+    def test_create_job_passes_expiry_and_target(self):
+        with patch.object(store, "query", return_value={"id": 9}) as q:
+            store.create_job("123456789", "PK", expires_at=1234.5, target_likes=10000)
+        args = q.call_args[0][1]
+        assert args[11] == 1234.5
+        assert args[12] == 10000
+        assert q.call_args[0][0].count("%s") == 13
+
+    def test_create_job_defaults(self):
+        with patch.object(store, "query", return_value={"id": 9}) as q:
+            store.create_job("123456789", "PK")
+        args = q.call_args[0][1]
+        assert args[11] is None
+        assert args[12] == 0
+
+    def test_update_job_allows_new_fields(self):
+        with patch.object(store, "query", return_value={"id": 1}) as q:
+            store.update_job(1, target_likes=500, expires_at=99.0)
+        sql = q.call_args[0][0]
+        assert "target_likes = %s" in sql
+        assert "expires_at = %s" in sql
+
+    def test_due_jobs_excludes_expired(self):
+        with patch.object(store, "query", return_value=[]) as q:
+            store.due_jobs(now_ts=1000.0)
+        sql, args = q.call_args[0][0], q.call_args[0][1]
+        assert "expires_at IS NULL OR expires_at > %s" in sql
+        assert args == (1000.0, 1000.0)
+
+    def test_expire_jobs_disables_and_returns_ids(self):
+        with patch.object(store, "query", return_value=[{"id": 3}, {"id": 5}]) as q:
+            ids = store.expire_jobs(now_ts=2000.0)
+        assert ids == [3, 5]
+        sql, args = q.call_args[0][0], q.call_args[0][1]
+        assert "enabled = 0" in sql
+        assert "expires_at <= %s" in sql
+        assert args == (2000.0,)
+
+
+class TestAnalyticsUidWeeks(unittest.TestCase):
+    def test_weeks_present_and_window_count(self):
+        totals = {"player": "Hero", "today": 1, "week": 2, "period15": 3,
+                  "month": 4, "all_likes": 10, "all_runs": 5,
+                  "first_ts": 1.0, "last_ts": 2.0}
+        weeks_payload = {"weeks": [
+            {"key": "2026-11-09", "label": "09 Nov – 15 Nov",
+             "start_ts": 1.0, "end_ts": 2.0, "likes": 7, "runs": 2},
+        ]}
+        with patch.object(store, "query", side_effect=[
+            totals, {"months": []}, weeks_payload, {"days": []},
+        ]) as q:
+            result = store.analytics_uid("123456789", weeks=3)
+        assert "weeks" in result
+        assert result["weeks"][0]["key"] == "2026-11-09"
+        assert result["weeks"][0]["likes"] == 7
+        assert result["weeks"][0]["runs"] == 2
+        # The weekly query (3rd call) receives exactly `weeks` windows,
+        # each keyed by an ISO date and spaced 7 days apart.
+        weekly_windows = q.call_args_list[2].args[1][0]
+        assert len(weekly_windows) == 3
+        spans = [w["end_ts"] - w["start_ts"] for w in weekly_windows]
+        assert all(abs(s - 7 * 86400) < 1 for s in spans)
+
+
 class TestAnalyticsPeriod(unittest.TestCase):
     def test_week_bounds(self):
         with patch.object(store, "query", side_effect=[

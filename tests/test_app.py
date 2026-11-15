@@ -8,7 +8,7 @@ import sys
 import os
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
@@ -250,3 +250,82 @@ class TestExecuteLike(unittest.TestCase):
         assert call_kwargs["source"] == "job"
         assert call_kwargs["job_id"] == 3
         assert call_kwargs["ip"] == "2.2.2.2"
+
+
+class TestJobLimitValidation(unittest.TestCase):
+    PK = timezone(timedelta(hours=5))
+
+    def test_target_likes_valid(self):
+        fields, err = app._validate_job_payload({"target_likes": 10000}, partial=True)
+        assert err is None
+        assert fields["target_likes"] == 10000
+
+    def test_target_likes_zero_is_unlimited(self):
+        fields, err = app._validate_job_payload({"target_likes": 0}, partial=True)
+        assert err is None
+        assert fields["target_likes"] == 0
+
+    def test_target_likes_negative_rejected(self):
+        fields, err = app._validate_job_payload({"target_likes": -1}, partial=True)
+        assert fields is None
+        assert err[1] == 400
+
+    def test_target_likes_too_big_rejected(self):
+        fields, err = app._validate_job_payload({"target_likes": 100000001}, partial=True)
+        assert fields is None
+        assert err[1] == 400
+
+    def test_target_likes_non_integer_rejected(self):
+        fields, err = app._validate_job_payload({"target_likes": "abc"}, partial=True)
+        assert fields is None
+        assert err[1] == 400
+
+    def test_expires_at_end_of_day_pk(self):
+        with patch.object(app.store, "PK_TZ", self.PK):
+            fields, err = app._validate_job_payload({"expires_at": "2026-12-31"}, partial=True)
+        assert err is None
+        expected = datetime(2026, 12, 31, 23, 59, 59, tzinfo=self.PK).timestamp()
+        assert fields["expires_at"] == expected
+
+    def test_expires_at_empty_is_none(self):
+        for raw in ("", None):
+            fields, err = app._validate_job_payload({"expires_at": raw}, partial=True)
+            assert err is None
+            assert fields["expires_at"] is None
+
+    def test_expires_at_bad_format_rejected(self):
+        fields, err = app._validate_job_payload({"expires_at": "31/12/2026"}, partial=True)
+        assert fields is None
+        assert err[1] == 400
+
+
+class TestShareView(unittest.TestCase):
+    PK = timezone(timedelta(hours=5))
+
+    def test_weekly_bars_replace_monthly(self):
+        data = {
+            "player": "Hero", "runs": 4, "all_time": 100, "month": 40,
+            "weeks": [
+                {"key": "2026-11-09", "label": "09 Nov – 15 Nov", "likes": 123, "runs": 3},
+                {"key": "2026-11-02", "label": "02 Nov – 08 Nov", "likes": 60, "runs": 1},
+            ],
+            "days": [{"key": "2026-11-14", "label": "14 Nov", "likes": 10, "runs": 1}],
+        }
+        with patch.object(app.store, "PK_TZ", self.PK):
+            view = app._share_view("123456789", "PK", data)
+        assert "week_bars" in view
+        assert "month_bars" not in view
+        assert view["week_bars"][0]["label"] == "09/11"
+        assert view["week_bars"][0]["likes"] == 123
+        assert view["week_bars"][0]["full"] == "09 Nov – 15 Nov"
+        # Peak week sets 100%, the other is scaled against it.
+        assert view["week_bars"][0]["pct"] == 100
+        assert view["week_bars"][1]["pct"] == round(60 * 100 / 123)
+        assert view["month"] == 40
+        assert view["has_data"] is True
+
+    def test_empty_weeks(self):
+        with patch.object(app.store, "PK_TZ", self.PK):
+            view = app._share_view("123456789", "PK", {"runs": 0})
+        assert view["week_bars"] == []
+        assert view["has_data"] is False

@@ -29,6 +29,9 @@ def install_runtime_stubs():
         "send_from_directory": MagicMock(),
         "render_template": MagicMock(),
         "Blueprint": lambda *args, **kwargs: MagicMock(),
+        "session": MagicMock(),
+        "redirect": MagicMock(),
+        "url_for": MagicMock(),
     })
 
     # --- Crypto (pycryptodome) ------------------------------------------

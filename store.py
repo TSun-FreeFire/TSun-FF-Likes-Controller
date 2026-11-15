@@ -459,7 +459,7 @@ def analytics_period(kind, key):
     }
 
 
-def analytics_uid(uid, server=None, months=12, days=14, now=None):
+def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
     periods = _current_periods(now)
     starts = [periods[key][0].timestamp() for key in ("today", "week", "period15", "month")]
     clause = "uid = %s"
@@ -497,6 +497,15 @@ def analytics_uid(uid, server=None, months=12, days=14, now=None):
             "start_ts": start.timestamp(), "end_ts": end.timestamp(),
         })
     today = (now or datetime.now(PK_TZ)).date()
+    week_anchor = _week_start(today)
+    week_windows = []
+    for index in range(max(1, int(weeks))):
+        start = _day_start(week_anchor - timedelta(days=7 * index))
+        end = start + timedelta(days=7)
+        week_windows.append({
+            "key": start.date().isoformat(), "label": _range_label(start, end),
+            "start_ts": start.timestamp(), "end_ts": end.timestamp(),
+        })
     day_windows = []
     for index in range(max(1, int(days))):
         start = _day_start(today - timedelta(days=index))
@@ -520,6 +529,23 @@ def analytics_uid(uid, server=None, months=12, days=14, now=None):
             SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
                              FROM sums s), '[]'::jsonb) AS months""",
         (Json(windows),) + tuple(join_args), fetch="one",
+    ) or {}
+    weekly = query(
+        f"""WITH windows AS (
+                SELECT * FROM jsonb_to_recordset(%s::jsonb)
+                AS w(key text, label text, start_ts double precision, end_ts double precision)
+            ), sums AS (
+                SELECT w.key, w.label, w.start_ts, w.end_ts,
+                       COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                       COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
+                FROM windows w
+                LEFT JOIN tsun_controller.history h
+                    ON h.ts >= w.start_ts AND h.ts < w.end_ts AND {join_clause}
+                GROUP BY w.key, w.label, w.start_ts, w.end_ts
+            )
+            SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                             FROM sums s), '[]'::jsonb) AS weeks""",
+        (Json(week_windows),) + tuple(join_args), fetch="one",
     ) or {}
     daily = query(
         f"""WITH windows AS (
@@ -558,6 +584,14 @@ def analytics_uid(uid, server=None, months=12, days=14, now=None):
             "likes": _to_int(item["likes"]),
             "runs": _to_int(item["runs"]),
         } for item in payload.get("months") or []],
+        "weeks": [{
+            "key": item["key"],
+            "label": item["label"],
+            "start": item["start_ts"],
+            "end": item["end_ts"],
+            "likes": _to_int(item["likes"]),
+            "runs": _to_int(item["runs"]),
+        } for item in weekly.get("weeks") or []],
         "days": [{
             "key": item["key"],
             "label": item["label"],
@@ -586,15 +620,17 @@ def compute_next_run(kind, interval_minutes, daily_time, from_ts=None):
 
 
 def create_job(uid, server, name="", kind="interval", interval_minutes=60,
-               daily_time="09:00", max_runs=0, enabled=1, note=""):
+               daily_time="09:00", max_runs=0, enabled=1, note="",
+               expires_at=None, target_likes=0):
     next_run = compute_next_run(kind, interval_minutes, daily_time) if enabled else None
     return query(
         """INSERT INTO tsun_controller.jobs
            (name, uid, server, kind, interval_minutes, daily_time, max_runs, enabled,
-            created_at, next_run, note)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+            created_at, next_run, note, expires_at, target_likes)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
         (name or f"Job {uid}", str(uid), str(server), kind, int(interval_minutes),
-         daily_time, int(max_runs), 1 if enabled else 0, time.time(), next_run, note),
+         daily_time, int(max_runs), 1 if enabled else 0, time.time(), next_run, note,
+         expires_at, int(target_likes or 0)),
         fetch="one",
     )
 
@@ -612,7 +648,7 @@ def list_jobs():
 
 def update_job(job_id, **fields):
     allowed = {"name", "uid", "server", "kind", "interval_minutes", "daily_time",
-               "max_runs", "enabled", "note"}
+               "max_runs", "enabled", "note", "expires_at", "target_likes"}
     fields = {key: value for key, value in fields.items() if key in allowed}
     if not fields:
         return get_job(job_id)
@@ -649,9 +685,22 @@ def due_jobs(now_ts=None):
     return query(
         """SELECT * FROM tsun_controller.jobs
            WHERE enabled = 1 AND next_run IS NOT NULL AND next_run <= %s
+             AND (expires_at IS NULL OR expires_at > %s)
            ORDER BY next_run, id""",
+        (now_ts, now_ts), fetch="all",
+    )
+
+
+def expire_jobs(now_ts=None):
+    """Disable enabled jobs whose expiry has passed; return their ids."""
+    now_ts = time.time() if now_ts is None else now_ts
+    rows = query(
+        """UPDATE tsun_controller.jobs SET enabled = 0, next_run = NULL
+           WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <= %s
+           RETURNING id""",
         (now_ts,), fetch="all",
     )
+    return [row["id"] for row in rows or []]
 
 
 def mark_job_started(job_id):

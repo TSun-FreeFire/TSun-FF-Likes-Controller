@@ -220,13 +220,13 @@
   <section class="card chart-card">
     <div class="card-head">
       <div>
-        <h2>Monthly deliveries</h2>
-        <p>Last 12 months · Pakistan time</p>
+        <h2>Weekly deliveries</h2>
+        <p>Last 12 weeks · Pakistan time</p>
       </div>
     </div>
     <div class="chart-scroll">
-      <div class="chart" role="img" aria-label="Monthly likes delivered for {{ data.player }}">
-        {% for bar in data.month_bars %}
+      <div class="chart" role="img" aria-label="Weekly likes delivered for {{ data.player }}">
+        {% for bar in data.week_bars %}
         <div class="bar-col" title="{{ bar.full }} — {{ bar.likes|num }} likes">
           <span class="bar-value">{% if bar.likes %}{{ bar.likes|num }}{% endif %}</span>
           <div class="bar-track"><div class="bar-fill{% if not bar.likes %} zero{% endif %}" style="--h:{{ bar.pct }}%"></div></div>
