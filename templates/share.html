@@ -107,18 +107,22 @@
   .card-head h2 { margin:0; font:600 16px/1.25 var(--display); letter-spacing:-.012em; }
   .card-head p { margin:3px 0 0; font-size:12.5px; color:var(--subtle); }
 
-  .chart-scroll { overflow-x:auto; margin:0 -4px; padding:0 4px 2px; }
-  .chart { display:flex; align-items:flex-end; gap:8px; min-width:560px; height:212px; }
-  .bar-col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:7px; height:100%; min-width:0; }
-  .bar-value { font:500 10.5px/1 var(--font); color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .bar-track { width:100%; flex:1; display:flex; align-items:flex-end; background:rgba(255,255,255,.045); border-radius:8px; overflow:hidden; }
-  .bar-fill {
-    width:100%; height:var(--h); min-height:2px; border-radius:8px 8px 0 0;
-    background:linear-gradient(180deg,#ffc247 0%, #ff9f0a 45%, #ff6a00 100%);
+  .chart { position:relative; min-height:212px; margin:0 -4px; }
+  .chart-svg { display:block; max-width:100%; overflow:visible; }
+  .chart-axis-label { fill:var(--subtle); font:500 10.5px var(--font); font-variant-numeric:tabular-nums; pointer-events:none; }
+  .chart-area { pointer-events:none; }
+  .chart-line { fill:none; stroke:var(--accent); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
+  .chart-point { fill:var(--accent); stroke:var(--panel); stroke-width:2; cursor:crosshair; outline:none; transition:r .15s ease,stroke .15s ease; }
+  .chart-point:hover,.chart-point.active,.chart-point:focus-visible { r:5px; stroke:var(--text); }
+  .chart-tooltip {
+    position:absolute; z-index:5; max-width:calc(100% - 16px); padding:8px 11px;
+    border:1px solid var(--line); border-radius:10px; background:rgba(28,28,30,.97);
+    box-shadow:0 8px 24px rgba(0,0,0,.4); pointer-events:none; transform:translateX(-50%);
+    text-align:center; white-space:nowrap;
   }
-  .bar-fill.zero { height:2px; background:rgba(255,255,255,.12); }
-  .bar-label { font:500 11px/1 var(--font); color:var(--subtle); letter-spacing:.01em; }
-  .bar-col:hover .bar-label { color:var(--muted); }
+  .chart-tooltip strong,.chart-tooltip span { display:block; }
+  .chart-tooltip strong { font:600 12px var(--font); color:var(--text); font-variant-numeric:tabular-nums; }
+  .chart-tooltip span { margin-top:2px; font:500 10.5px var(--font); color:var(--muted); overflow:hidden; text-overflow:ellipsis; }
 
   .note { margin:14px 0 0; font-size:12.5px; color:var(--subtle); }
   .empty-note { margin:10px 0 0; text-align:center; color:var(--subtle); font-size:13.5px; padding:18px 0 6px; }
@@ -136,9 +140,8 @@
   @media (max-width:720px) {
     .stats { grid-template-columns:repeat(2,1fr); }
     .hero-stat { grid-column:1/-1; }
-    .bar-value { display:none; }
-    .chart { min-width:0; gap:4px; height:190px; }
-    .bar-label { font-size:9.5px; }
+    .chart { min-height:190px; }
+    .chart-axis-label { font-size:9.5px; }
   }
   @media (prefers-reduced-motion:reduce) {
     * { transition:none !important; animation:none !important; }
@@ -209,17 +212,7 @@
         <p>Last 14 days · Pakistan time</p>
       </div>
     </div>
-    <div class="chart-scroll">
-      <div class="chart" role="img" aria-label="Daily likes delivered for {{ data.player }}">
-        {% for bar in data.day_bars %}
-        <div class="bar-col" title="{{ bar.full }} — {{ bar.likes|num }} likes">
-          <span class="bar-value">{% if bar.likes %}{{ bar.likes|num }}{% endif %}</span>
-          <div class="bar-track"><div class="bar-fill{% if not bar.likes %} zero{% endif %}" style="--h:{{ bar.pct }}%"></div></div>
-          <span class="bar-label">{{ bar.label }}</span>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
+    <div class="chart" id="dailyChart"></div>
   </section>
 
   <section class="card chart-card">
@@ -229,17 +222,7 @@
         <p>Last 12 weeks · Pakistan time</p>
       </div>
     </div>
-    <div class="chart-scroll">
-      <div class="chart" role="img" aria-label="Weekly likes delivered for {{ data.player }}">
-        {% for bar in data.week_bars %}
-        <div class="bar-col" title="{{ bar.full }} — {{ bar.likes|num }} likes">
-          <span class="bar-value">{% if bar.likes %}{{ bar.likes|num }}{% endif %}</span>
-          <div class="bar-track"><div class="bar-fill{% if not bar.likes %} zero{% endif %}" style="--h:{{ bar.pct }}%"></div></div>
-          <span class="bar-label">{{ bar.label }}</span>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
+    <div class="chart" id="weeklyChart"></div>
     <p class="note">Totals include manual and scheduled likes delivered through TSun Controller.</p>
   </section>
   {% else %}
@@ -255,5 +238,137 @@
   </footer>
   {% endif %}
 </main>
+{% if data and data.has_data %}
+<script>
+(() => {
+  "use strict";
+  const player = {{ data.player|tojson }};
+  const daily = {{ data.day_bars|tojson }};
+  const weekly = {{ data.week_bars|tojson }};
+  const states = new WeakMap();
+  let serial = 0;
+  const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[char]));
+  const fmt = (value) => Number(value || 0).toLocaleString();
+  const observer = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      if (states.has(entry.target)) draw(entry.target);
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".chart-point")) return;
+    document.querySelectorAll(".chart-tooltip").forEach((tooltip) => { tooltip.hidden = true; });
+  });
+
+  function smoothPath(points) {
+    if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+    let path = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const p0 = points[i - 1] || points[i];
+      const p1 = points[i];
+      const p2 = points[i + 1];
+      const p3 = points[i + 2] || p2;
+      const low = Math.min(p1.y, p2.y), high = Math.max(p1.y, p2.y);
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = Math.max(low, Math.min(high, p1.y + (p2.y - p0.y) / 6));
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = Math.max(low, Math.min(high, p2.y - (p3.y - p1.y) / 6));
+      path += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    }
+    return path;
+  }
+
+  function draw(wrap) {
+    const state = states.get(wrap);
+    if (!state) return;
+    const width = Math.round(wrap.clientWidth);
+    if (width < 120) return;
+    const height = width < 480 ? 190 : 212;
+    const left = 42, right = 12, top = 16, bottom = height - 30;
+    const plotWidth = width - left - right, plotHeight = bottom - top;
+    const peak = Math.max(1, ...state.items.map((item) => item.value));
+    const roughMax = peak * 1.1;
+    const magnitude = 10 ** Math.floor(Math.log10(roughMax));
+    const scaled = roughMax / magnitude;
+    const upper = Math.max(2, (scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10) * magnitude);
+    const points = state.items.map((item, index) => ({
+      ...item,
+      x: state.items.length === 1 ? left + plotWidth / 2 : left + index * plotWidth / (state.items.length - 1),
+      y: bottom - item.value / upper * plotHeight,
+    }));
+    const line = smoothPath(points);
+    const area = `${line} L ${points[points.length - 1].x.toFixed(2)} ${bottom} L ${points[0].x.toFixed(2)} ${bottom} Z`;
+    const gradientId = `share-line-fill-${++serial}`;
+    const labelCount = Math.min(points.length, Math.max(2, Math.floor(plotWidth / 76) + 1));
+    const labelIndexes = new Set(Array.from({ length: labelCount }, (_, index) =>
+      Math.round(index * (points.length - 1) / Math.max(1, labelCount - 1))));
+    const yLabels = [upper, upper / 2, 0].map((value) => {
+      const y = bottom - value / upper * plotHeight;
+      return `<text class="chart-axis-label" x="${left - 9}" y="${(y + 3).toFixed(2)}" text-anchor="end">${fmt(value)}</text>`;
+    }).join("");
+    const xLabels = points.map((point, index) => {
+      if (!labelIndexes.has(index)) return "";
+      const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+      return `<text class="chart-axis-label" x="${point.x.toFixed(2)}" y="${height - 8}" text-anchor="${anchor}">${esc(point.label)}</text>`;
+    }).join("");
+    const circles = points.map((point) => `<circle class="chart-point" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="4" tabindex="0" role="img" aria-label="${esc(point.full)}: ${fmt(point.value)} likes"></circle>`).join("");
+    wrap.innerHTML = `<svg class="chart-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(state.title)}">
+      <title>${esc(state.title)}</title>
+      <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--accent)" stop-opacity=".04"></stop></linearGradient></defs>
+      ${yLabels}${xLabels}
+      <path class="chart-area" d="${area}" fill="url(#${gradientId})"></path>
+      <path class="chart-line" d="${line}"></path>
+      ${circles}
+    </svg><div class="chart-tooltip" role="tooltip" hidden></div>`;
+    const tooltip = wrap.querySelector(".chart-tooltip");
+    wrap.querySelectorAll(".chart-point").forEach((point, index) => {
+      const item = points[index];
+      const show = () => {
+        wrap.querySelectorAll(".chart-point.active").forEach((active) => active.classList.remove("active"));
+        point.classList.add("active");
+        tooltip.innerHTML = `<strong>${fmt(item.value)} likes</strong><span>${esc(item.full)}</span>`;
+        tooltip.hidden = false;
+        const half = tooltip.offsetWidth / 2;
+        tooltip.style.left = `${Math.max(half + 4, Math.min(width - half - 4, item.x))}px`;
+        const above = item.y - tooltip.offsetHeight - 14;
+        tooltip.style.top = `${above >= 4 ? above : item.y + 14}px`;
+      };
+      const hide = () => {
+        if (document.activeElement === point) return;
+        point.classList.remove("active");
+        tooltip.hidden = true;
+      };
+      point.addEventListener("mouseenter", show);
+      point.addEventListener("mouseleave", hide);
+      point.addEventListener("focus", show);
+      point.addEventListener("blur", () => {
+        point.classList.remove("active");
+        tooltip.hidden = true;
+      });
+      point.addEventListener("pointerdown", show);
+    });
+  }
+
+  function render(id, items, title) {
+    const wrap = document.getElementById(id);
+    if (!wrap || !items.length) return;
+    states.set(wrap, {
+      items: items.map((item) => ({
+        label: String(item.label), full: String(item.full || item.label),
+        value: Math.max(0, Number(item.likes) || 0),
+      })),
+      title,
+    });
+    observer.observe(wrap);
+    draw(wrap);
+  }
+
+  render("dailyChart", daily, `Daily likes delivered for ${player}`);
+  render("weeklyChart", weekly, `Weekly likes delivered for ${player}`);
+})();
+</script>
+{% endif %}
 </body>
 </html>

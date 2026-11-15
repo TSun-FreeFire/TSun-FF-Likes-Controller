@@ -374,20 +374,138 @@
     if (failed) throw failed.reason;
   }
 
+  const lineChartStates = new WeakMap();
+  let lineChartSerial = 0;
+  const lineChartObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      if (lineChartStates.has(entry.target)) drawLineChart(entry.target);
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".line-point")) return;
+    $$(".line-tooltip").forEach((tooltip) => { tooltip.hidden = true; });
+  });
+
+  function smoothLinePath(points) {
+    if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+    let path = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const p0 = points[i - 1] || points[i];
+      const p1 = points[i];
+      const p2 = points[i + 1];
+      const p3 = points[i + 2] || p2;
+      const low = Math.min(p1.y, p2.y), high = Math.max(p1.y, p2.y);
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = Math.max(low, Math.min(high, p1.y + (p2.y - p0.y) / 6));
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = Math.max(low, Math.min(high, p2.y - (p3.y - p1.y) / 6));
+      path += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    }
+    return path;
+  }
+
+  function drawLineChart(wrap) {
+    const state = lineChartStates.get(wrap);
+    if (!state || !state.items.length) return;
+    const width = Math.round(wrap.clientWidth);
+    if (width < 120) return;
+    const compact = wrap.classList.contains("compact");
+    const height = compact ? 176 : 214;
+    const left = 42, right = 12, top = 16, bottom = height - 30;
+    const plotWidth = width - left - right, plotHeight = bottom - top;
+    const peak = Math.max(1, ...state.items.map((item) => item.value));
+    const roughMax = peak * 1.1;
+    const magnitude = 10 ** Math.floor(Math.log10(roughMax));
+    const scaled = roughMax / magnitude;
+    const upper = Math.max(2, (scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10) * magnitude);
+    const points = state.items.map((item, index) => ({
+      ...item,
+      x: state.items.length === 1 ? left + plotWidth / 2 : left + index * plotWidth / (state.items.length - 1),
+      y: bottom - item.value / upper * plotHeight,
+    }));
+    const line = smoothLinePath(points);
+    const area = `${line} L ${points[points.length - 1].x.toFixed(2)} ${bottom} L ${points[0].x.toFixed(2)} ${bottom} Z`;
+    const gradientId = `likes-line-fill-${++lineChartSerial}`;
+    const labelCount = Math.min(points.length, Math.max(2, Math.floor(plotWidth / 76) + 1));
+    const labelIndexes = new Set(Array.from({ length: labelCount }, (_, index) =>
+      Math.round(index * (points.length - 1) / Math.max(1, labelCount - 1))));
+    const yLabels = [upper, upper / 2, 0].map((value) => {
+      const y = bottom - value / upper * plotHeight;
+      return `<text class="line-axis-label" x="${left - 9}" y="${(y + 3).toFixed(2)}" text-anchor="end">${fmt(value)}</text>`;
+    }).join("");
+    const xLabels = points.map((point, index) => {
+      if (!labelIndexes.has(index)) return "";
+      const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+      return `<text class="line-axis-label" x="${point.x.toFixed(2)}" y="${height - 8}" text-anchor="${anchor}">${esc(point.label)}</text>`;
+    }).join("");
+    const circles = points.map((point) => `<circle class="line-point" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="4" tabindex="0" role="img" aria-label="${esc(point.full)}: ${fmt(point.value)} likes"></circle>`).join("");
+    wrap.innerHTML = `<svg class="line-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(state.title)}">
+      <title>${esc(state.title)}</title>
+      <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--accent)" stop-opacity=".04"></stop></linearGradient></defs>
+      ${yLabels}${xLabels}
+      <path class="line-area" d="${area}" fill="url(#${gradientId})"></path>
+      <path class="line-stroke" d="${line}"></path>
+      ${circles}
+    </svg><div class="line-tooltip" role="tooltip" hidden></div>`;
+    const tooltip = wrap.querySelector(".line-tooltip");
+    wrap.querySelectorAll(".line-point").forEach((point, index) => {
+      const item = points[index];
+      const show = () => {
+        wrap.querySelectorAll(".line-point.active").forEach((active) => active.classList.remove("active"));
+        point.classList.add("active");
+        tooltip.innerHTML = `<strong>${fmt(item.value)} likes</strong><span>${esc(item.full)}</span>`;
+        tooltip.hidden = false;
+        const half = tooltip.offsetWidth / 2;
+        tooltip.style.left = `${Math.max(half + 4, Math.min(width - half - 4, item.x))}px`;
+        const above = item.y - tooltip.offsetHeight - 14;
+        tooltip.style.top = `${above >= 4 ? above : item.y + 14}px`;
+      };
+      const hide = () => {
+        if (document.activeElement === point) return;
+        point.classList.remove("active");
+        tooltip.hidden = true;
+      };
+      point.addEventListener("mouseenter", show);
+      point.addEventListener("mouseleave", hide);
+      point.addEventListener("focus", show);
+      point.addEventListener("blur", () => {
+        point.classList.remove("active");
+        tooltip.hidden = true;
+      });
+      point.addEventListener("pointerdown", show);
+    });
+  }
+
+  function renderLineChart(wrap, items, options) {
+    const normalized = items.map((item) => ({
+      label: String(options.label(item)),
+      full: String(options.full ? options.full(item) : item.label || options.label(item)),
+      value: Math.max(0, Number(options.value(item)) || 0),
+    }));
+    lineChartStates.set(wrap, {
+      items: normalized,
+      title: options.title || "Likes history",
+    });
+    lineChartObserver.observe(wrap);
+    if (!normalized.length) {
+      wrap.innerHTML = `<p class="empty chart-empty">${esc(options.empty || "No activity in this range yet.")}</p>`;
+      return;
+    }
+    drawLineChart(wrap);
+  }
+
   function renderChart(daily) {
     const wrap = $("barChart");
     const days = daily;
-    const max = Math.max(1, ...days.map((d) => d.likes));
     $("chartTotal").textContent = `${fmt(days.reduce((sum, day) => sum + day.likes, 0))} likes · server dates`;
-    wrap.innerHTML = days.length ? days.map((d) => {
-      const height = d.likes > 0 ? Math.max(2, Math.round((d.likes / max) * 100)) : 0;
-      const label = new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return `<div class="bcol" aria-label="${esc(label)}: ${fmt(d.likes)} likes">
-        <span class="bval">${fmt(d.likes)}</span>
-        <div class="btrack" aria-hidden="true"><div class="bfill ${d.likes ? "" : "zero"}" style="--bar-size:${height}%"></div></div>
-        <span class="blabel">${esc(label)}</span>
-      </div>`;
-    }).join("") : `<p class="empty chart-empty">Your activity will appear here after the first recorded run.</p>`;
+    renderLineChart(wrap, days, {
+      label: (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      full: (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }),
+      value: (d) => d.likes,
+      title: "Daily likes activity over the last 7 days",
+      empty: "Your activity will appear here after the first recorded run.",
+    });
   }
 
   function renderServerTable(byServer) {
@@ -1224,7 +1342,12 @@
 
   function renderPeriodHistory(kind, items, chartEl, summaryEl) {
     const recent = items.slice(-12);
-    renderBars(chartEl, recent, (p) => shortPeriodLabel(kind, p), (p) => p.likes);
+    renderLineChart(chartEl, recent, {
+      label: (p) => shortPeriodLabel(kind, p),
+      full: (p) => p.label || shortPeriodLabel(kind, p),
+      value: (p) => p.likes,
+      title: kind === "week" ? "Weekly likes history" : "Monthly likes history",
+    });
     const total = items.reduce((sum, p) => sum + p.likes, 0);
     summaryEl.textContent = items.length
       ? `${fmt(total)} likes across ${fmt(items.length)} ${kind === "week" ? "weeks" : "months"} · select a period to inspect it`
@@ -1281,9 +1404,12 @@
     $("anPeriodLikes").textContent = fmt(data.likes);
     $("anPeriodRuns").textContent = fmt(data.runs);
     $("anPeriodPlayers").textContent = fmt(data.players);
-    renderBars($("anPeriodChart"), data.daily || [],
-      (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-      (d) => d.likes);
+    renderLineChart($("anPeriodChart"), data.daily || [], {
+      label: (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      full: (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }),
+      value: (d) => d.likes,
+      title: `${data.kind === "week" ? "Week" : "Month"} detail daily likes`,
+    });
     const rows = data.by_uid || [];
     $("anPeriodEmpty").style.display = rows.length ? "none" : "";
     $("anPeriodBody").innerHTML = rows.map((r) => `<tr>

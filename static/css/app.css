@@ -444,6 +444,24 @@ footer{
 .chart-empty{display:grid;place-items:center;flex:1;min-height:180px;margin:0;padding:20px;text-align:center;color:var(--subtle);font-size:12px}
 .barchart.compact{min-height:120px}
 .barchart.compact .btrack{height:96px}
+.line-chart{position:relative;min-height:196px;margin:0 -4px}
+.line-chart.compact{min-height:176px}
+.line-svg{display:block;max-width:100%;overflow:visible}
+.line-axis-label{fill:var(--subtle);font-family:var(--font);font-size:10.5px;font-weight:500;font-variant-numeric:tabular-nums;pointer-events:none}
+.line-area{pointer-events:none}
+.line-stroke{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.line-point{fill:var(--accent);stroke:var(--panel);stroke-width:2;cursor:crosshair;outline:none;transition:r var(--t-fast) var(--ease),stroke var(--t-fast) var(--ease)}
+.line-point:hover,.line-point.active,.line-point:focus-visible{r:5px;stroke:var(--text)}
+.line-tooltip{
+  position:absolute;z-index:5;max-width:calc(100% - 16px);padding:8px 11px;border:1px solid var(--border-strong);
+  border-radius:10px;background:rgba(28,28,30,.96);box-shadow:0 8px 24px rgba(0,0,0,.35);
+  pointer-events:none;transform:translateX(-50%);text-align:center;white-space:nowrap;
+}
+.line-tooltip strong,.line-tooltip span{display:block}
+.line-tooltip strong{font-size:12px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.line-tooltip span{margin-top:2px;font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.line-chart .chart-empty{min-height:190px}
+.line-chart.compact .chart-empty{min-height:160px}
 
 /* ---------- meter ---------- */
 .meter{display:flex;height:8px;border-radius:var(--pill);overflow:hidden;background:var(--fill-2)}
