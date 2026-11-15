@@ -216,8 +216,12 @@
       <p id="jobFormError" class="form-error" role="alert" hidden></p>
       <div class="form-grid">
         <div class="field">
-          <label class="label" for="jobName">Name</label>
-          <div class="input-wrap small"><input id="jobName" type="text" maxlength="60" placeholder="e.g. Daily boost for main"></div>
+          <span class="label">Detected player</span>
+          <div class="player-preview" id="jobPlayerPreview">
+            <span class="avatar sm grey">?</span>
+            <span class="player-preview-name muted">Enter a UID to auto-detect</span>
+          </div>
+          <p class="hint">Name &amp; avatar are fetched automatically from the player API.</p>
         </div>
         <div class="field">
           <label class="label" for="jobUid">Player UID</label>
@@ -568,7 +572,7 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script>
-window.TSUN = { baseUrl: {{ base_url|tojson }} };
+window.TSUN = { baseUrl: {{ base_url|tojson }}, avatarUrl: {{ avatar_url|tojson }} };
 </script>
 <script src="/static/js/app.js"></script>
 <script src="/static/js/pwa.js"></script>

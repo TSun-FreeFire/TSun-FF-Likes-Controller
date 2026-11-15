@@ -36,10 +36,50 @@
       trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
       heart: '<path d="M12 20.5C6.7 17 3 13.7 3 10.4 3 7.9 5 6.2 7.3 6.2c1.8 0 3.3.9 4 2.2h1.4c.7-1.3 2.2-2.2 4-2.2 2.3 0 4.3 1.7 4.3 4.2 0 3.3-3.7 6.6-9 10.1z"/>',
       calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>',
+      edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l3 3"/>',
+      logs: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
     };
     return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
   };
   const scrollBehavior = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+
+  // ------------------------------------------------------- player identity
+  // Avatar URL template is injected from server config (PLAYER_AVATAR_URL in .env).
+  const avatarUrl = (uid) => ((window.TSUN && window.TSUN.avatarUrl) || "").replace("{uid}", encodeURIComponent(uid));
+  const initialOf = (name) => esc((name || "?").trim().charAt(0).toUpperCase() || "?");
+  function avatarHtml(uid, name, cls = "avatar sm") {
+    const initial = initialOf(name);
+    return `<span class="${cls} has-img" data-initial="${initial}">` +
+      `<span class="avatar-fallback" aria-hidden="true">${initial}</span>` +
+      `<img class="avatar-img" src="${avatarUrl(uid)}" alt="" loading="lazy"></span>`;
+  }
+  // If the remote avatar fails, fall back to the initial letter in-place.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.classList && img.classList.contains("avatar-img")) {
+      const box = img.closest(".avatar");
+      if (box) box.classList.remove("has-img");
+      img.remove();
+    }
+  }, true);
+  const playerNames = new Map();
+  async function hydrateNames(root) {
+    const nodes = Array.from(root.querySelectorAll("[data-player-name]"));
+    if (!nodes.length) return;
+    const missing = [...new Set(nodes.map((n) => n.dataset.playerUid).filter((u) => u && !playerNames.has(u)))];
+    if (missing.length) {
+      try {
+        const data = await api(`/api/players?uids=${missing.join(",")}`);
+        for (const [uid, info] of Object.entries(data.players || {})) {
+          if (info && info.name) playerNames.set(uid, info.name);
+        }
+      } catch { /* keep the stored name if the identity service is unreachable */ }
+    }
+    for (const n of nodes) {
+      const name = playerNames.get(n.dataset.playerUid);
+      if (name) n.textContent = name;
+    }
+  }
 
   // ------------------------------------------------------------ api
   async function api(path, opts = {}) {
@@ -365,25 +405,27 @@
     const wrap = $("topPlayers");
     $("topEmpty").style.display = players.length ? "none" : "";
     wrap.innerHTML = players.map((p) => `<li>
-      <span class="avatar sm">${esc((p.player || "?").trim().charAt(0).toUpperCase() || "?")}</span>
+      ${avatarHtml(p.uid, p.player)}
       <span class="h-main">
-        <span class="h-name">${esc(p.player || `UID ${p.uid}`)}</span>
+        <span class="h-name" data-player-name data-player-uid="${esc(p.uid)}">${esc(p.player || `UID ${p.uid}`)}</span>
         <span class="h-sub">${esc(p.uid)} · ${esc(p.server)} · ${fmt(p.runs)} runs</span>
       </span>
       <span class="h-likes pos">+${fmt(p.likes)}</span>
     </li>`).join("");
+    hydrateNames(wrap);
   }
 
   function renderFeed(listEl, emptyEl, rows) {
     emptyEl.style.display = rows.length ? "none" : "";
     listEl.innerHTML = rows.map((r) => `<li>
-      <span class="avatar sm ${r.ok ? "" : "grey"}">${esc((r.player || "?").trim().charAt(0).toUpperCase() || "?")}</span>
+      ${avatarHtml(r.uid, r.player, `avatar sm ${r.ok ? "" : "grey"}`)}
       <span class="h-main">
-        <span class="h-name">${esc(r.player || `UID ${r.uid}`)}</span>
+        <span class="h-name" data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || `UID ${r.uid}`)}</span>
         <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}</span>
       </span>
       <span class="h-likes ${r.given > 0 ? "pos" : r.ok ? "zero" : "neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</span>
     </li>`).join("");
+    hydrateNames(listEl);
   }
 
   // quick actions
@@ -477,16 +519,12 @@
 
   function playerBlock(name, uid) {
     const wrap = el("div", "player");
-    wrap.append(el("div", "avatar", (name || "?").trim().charAt(0).toUpperCase() || "?"));
-    const info = el("div", "player-info");
-    info.append(el("p", "player-name", name || "Unknown player"));
-    const uidBtn = el("button", "uid-btn");
-    uidBtn.type = "button";
-    uidBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
-    uidBtn.prepend(document.createTextNode(`UID ${uid}`));
-    uidBtn.addEventListener("click", () => copy(String(uid), "UID copied"));
-    info.append(uidBtn);
-    wrap.append(info);
+    wrap.innerHTML = `${avatarHtml(uid, name, "avatar")}
+      <div class="player-info">
+        <p class="player-name" data-player-name data-player-uid="${esc(uid)}">${esc(name || "Unknown player")}</p>
+        <button type="button" class="uid-btn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>UID ${esc(uid)}</button>
+      </div>`;
+    wrap.querySelector(".uid-btn").addEventListener("click", () => copy(String(uid), "UID copied"));
     return wrap;
   }
 
@@ -549,6 +587,7 @@
     btns.append(share, again);
     card.append(btns);
     output.replaceChildren(card);
+    hydrateNames(card);
   }
 
   function renderError(title, message, canRetry) {
@@ -643,7 +682,8 @@
     jobForm.hidden = false;
     $("jobFormToggle").textContent = "Close form";
     $("jobFormToggle").setAttribute("aria-expanded", "true");
-    $("jobName").focus();
+    setJobPreview(null);
+    $("jobUid").focus();
   }
   function closeJobForm() {
     jobForm.hidden = true;
@@ -665,12 +705,43 @@
     $("jobTargetLikes").value = 0;
     $("jobExpiry").value = "";
     $("jobEnabled").checked = true;
+    setJobPreview(null);
     $("jobFormToggle").focus();
   }
   jobForm.addEventListener("invalid", (event) => {
     jobError(event.target.id === "jobInterval" ? "Choose an interval between 1 minute and 3 days." : event.target.validationMessage);
   }, true);
   $("jobCancel").addEventListener("click", closeJobForm);
+
+  // Live player detection: name + avatar come from the player API, not a field.
+  function setJobPreview(info, uid) {
+    const box = $("jobPlayerPreview");
+    if (!info || !uid) {
+      box.innerHTML = '<span class="avatar sm grey">?</span><span class="player-preview-name muted">Enter a UID to auto-detect</span>';
+      return;
+    }
+    box.innerHTML = `${avatarHtml(uid, info.name, "avatar sm")}<span class="player-preview-name">${esc(info.name || `UID ${uid}`)}</span>`;
+  }
+  let detectTimer = null;
+  let detectSeq = 0;
+  $("jobUid").addEventListener("input", () => {
+    clearTimeout(detectTimer);
+    const uid = $("jobUid").value.trim();
+    if (!UID_RE.test(uid)) { setJobPreview(null); return; }
+    detectTimer = setTimeout(async () => {
+      const seq = ++detectSeq;
+      setJobPreview({ name: "" }, uid);
+      $("jobPlayerPreview").classList.add("loading");
+      try {
+        const info = await api(`/api/player/${uid}`);
+        if (seq === detectSeq) setJobPreview(info, uid);
+      } catch {
+        if (seq === detectSeq) setJobPreview({ name: "" }, uid);
+      } finally {
+        if (seq === detectSeq) $("jobPlayerPreview").classList.remove("loading");
+      }
+    }, 350);
+  });
 
   function setKind(kind) {
     $$("#jobKindSeg .seg-btn").forEach((button) => {
@@ -713,7 +784,6 @@
     const payload = {
       uid,
       server: $("jobServer").value,
-      name: $("jobName").value.trim() || `Job ${uid}`,
       kind,
       interval_minutes: intervalMinutes,
       daily_time: $("jobDaily").value || "09:00",
@@ -778,20 +848,22 @@
           ? `<span class="job-next countdown" data-countdown="${j.next_run || 0}"></span>`
           : '<span class="job-next" style="color:var(--subtle)">paused</span>';
       const lastHtml = j.last_run
-        ? `${j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—"} <span class="muted small">${timeAgo(j.last_run)}</span>`
-        : '<span class="muted small">never run</span>';
+        ? (j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—")
+        : '<span class="muted">—</span>';
       const runsHtml = `${fmt(j.runs_done)}${j.max_runs > 0 ? ` / ${fmt(j.max_runs)}` : ""}`;
       const targetHtml = j.target_likes > 0 ? `<span class="badge info">${icon("heart")} stop @ ${fmt(j.target_likes)}</span>` : "";
       const expired = j.expires_at && (Date.now() / 1000) >= j.expires_at;
       const expiryHtml = j.expires_at ? `<span class="badge ${expired ? "warn" : "info"}">${icon("calendar")} ${expired ? "expired" : "expires"} ${fmtDay(j.expires_at)}</span>` : "";
+      const title = j.player || j.name || `UID ${j.uid}`;
       return `<div class="job-card ${j.enabled ? "" : "paused"}" data-job="${j.id}">
         <div class="job-top">
-          <div>
-            <div class="job-name">${esc(j.name || `Job ${j.uid}`)}</div>
-            <div class="job-target">UID ${esc(j.uid)} · <span class="srv-chip">${esc(j.server)}</span></div>
+          ${avatarHtml(j.uid, title, "avatar sm job-avatar")}
+          <div class="job-id">
+            <div class="job-name" title="${esc(title)}">${esc(title)}</div>
+            <div class="job-target">${esc(j.uid)} · <span class="srv-chip">${esc(j.server)}</span></div>
           </div>
           <label class="switch" title="${j.enabled ? "Pause" : "Enable"}">
-            <input type="checkbox" data-act="toggle" aria-label="Enable ${esc(j.name || `job ${j.id}`)}" ${j.enabled ? "checked" : ""}>
+            <input type="checkbox" data-act="toggle" aria-label="Enable ${esc(title)}" ${j.enabled ? "checked" : ""}>
             <span class="track"></span>
           </label>
         </div>
@@ -805,15 +877,14 @@
         <div class="job-sched">Next: ${nextHtml}</div>
         <div class="job-stats">
           <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
-          <div class="job-stat"><p class="stat-label">Last result</p><p class="stat-value">${lastHtml}</p></div>
-          <div class="job-stat"><p class="stat-label">Next run</p><p class="stat-value">${running ? "now" : j.enabled ? fmtDateTime(j.next_run || 0) : "—"}</p></div>
+          <div class="job-stat"><p class="stat-label">Last</p><p class="stat-value">${lastHtml}</p></div>
         </div>
         ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}
         <div class="job-actions">
-          <button class="btn small" data-act="run" ${running ? "disabled" : ""}>${icon("play")} Run now</button>
-          <button class="btn small" data-act="logs" aria-expanded="${expandedJobs.has(j.id)}" aria-controls="job-logs-${j.id}">Logs</button>
-          <button class="btn small" data-act="edit">Edit</button>
-          <button class="btn small danger" data-act="delete">Delete</button>
+          <button class="btn small" data-act="run" title="Run now" aria-label="Run now" ${running ? "disabled" : ""}>${icon("play")}</button>
+          <button class="btn small" data-act="logs" title="Logs" aria-label="Logs" aria-expanded="${expandedJobs.has(j.id)}" aria-controls="job-logs-${j.id}">${icon("logs")}</button>
+          <button class="btn small" data-act="edit" title="Edit" aria-label="Edit">${icon("edit")}</button>
+          <button class="btn small danger" data-act="delete" title="Delete" aria-label="Delete">${icon("trash")}</button>
         </div>
         <div class="job-logs" id="job-logs-${j.id}" data-logs="${j.id}" ${expandedJobs.has(j.id) ? "" : "hidden"}>
           <h4>Run history</h4><div class="loglist-sm" data-logbody="${j.id}">Loading…</div>
@@ -891,8 +962,8 @@
 
   function fillJobForm(j) {
     $("jobEditId").value = j.id;
-    $("jobName").value = j.name || "";
     $("jobUid").value = j.uid;
+    setJobPreview({ name: j.player || j.name }, j.uid);
     $("jobServer").value = j.server;
     $("jobMaxRuns").value = j.max_runs || 0;
     $("jobTargetLikes").value = j.target_likes || 0;
@@ -989,7 +1060,7 @@
     $("historyEmpty").style.display = rows.length ? "none" : "";
     $("historyBody").innerHTML = rows.map((r) => `<tr>
       <td class="td-num muted">${fmtDateTime(r.ts)}</td>
-      <td><b>${esc(r.player || "Unknown")}</b><div class="muted small">${esc(r.uid)}</div></td>
+      <td><div class="td-player">${avatarHtml(r.uid, r.player, "avatar xs")}<span class="td-player-text"><b data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || "Unknown")}</b><div class="muted small">${esc(r.uid)}</div></span></div></td>
       <td><span class="srv-chip">${esc(r.server)}</span></td>
       <td class="td-num"><b class="${r.given > 0 ? "h-likes pos" : r.ok ? "h-likes zero" : "h-likes neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</b></td>
       <td class="td-num muted">${fmt(r.likes_before)} → ${fmt(r.likes_after)}</td>
@@ -999,6 +1070,7 @@
         <button class="icon-btn" data-delhist="${Number(r.id)}" title="Delete record" aria-label="Delete record for ${esc(r.player || r.uid)}">${icon("trash")}</button>
       </div></td>
     </tr>`).join("");
+    hydrateNames($("historyBody"));
 
     const pages = Math.max(1, Math.ceil(hist.total / hist.size));
     $("histPageInfo").textContent = hist.total
@@ -1169,7 +1241,7 @@
     $("anUidEmpty").style.display = filtered.length ? "none" : "";
     $("anUidBody").innerHTML = filtered.map((r) => `<tr class="an-row" data-uid="${esc(r.uid)}" data-server="${esc(r.server)}" tabindex="0" role="button" title="View ${esc(r.player || r.uid)} history">
       <td class="td-num">${esc(r.uid)}</td>
-      <td>${esc(r.player || "Unknown")}</td>
+      <td><div class="td-player">${avatarHtml(r.uid, r.player, "avatar xs")}<span class="td-player-text" data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || "Unknown")}</span></div></td>
       <td><span class="srv-chip">${esc(r.server)}</span></td>
       <td class="td-num">${fmt(r.today)}</td>
       <td class="td-num">${fmt(r.week)}</td>
@@ -1177,6 +1249,7 @@
       <td class="td-num">${fmt(r.month)}</td>
       <td class="td-num h-likes pos">+${fmt(r.all_time)}</td>
     </tr>`).join("");
+    hydrateNames($("anUidBody"));
     const sum = (key) => filtered.reduce((total, row) => total + Number(row[key] || 0), 0);
     $("anUidTotals").innerHTML = filtered.length ? `<tr class="an-totals">
       <td colspan="3">${term ? "Matching" : "All UIDs"} · ${fmt(filtered.length)}</td>
@@ -1215,12 +1288,13 @@
     $("anPeriodEmpty").style.display = rows.length ? "none" : "";
     $("anPeriodBody").innerHTML = rows.map((r) => `<tr>
       <td class="td-num">${esc(r.uid)}</td>
-      <td>${esc(r.player || "Unknown")}</td>
+      <td><div class="td-player">${avatarHtml(r.uid, r.player, "avatar xs")}<span class="td-player-text" data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || "Unknown")}</span></div></td>
       <td><span class="srv-chip">${esc(r.server)}</span></td>
       <td class="td-num h-likes pos">+${fmt(r.likes)}</td>
       <td class="td-num">${fmt(r.runs)}</td>
       <td class="td-num muted">${r.last_ts ? fmtDateTime(r.last_ts) : "—"}</td>
     </tr>`).join("");
+    hydrateNames($("anPeriodBody"));
   }
 
   async function loadAnalyticsUid(uid, server, quiet) {
@@ -1237,6 +1311,9 @@
     an.uid = { uid, server };
     $("anUidCard").hidden = false;
     $("anUidTitle").textContent = data.player || `UID ${uid}`;
+    $("anUidTitle").dataset.playerName = "";
+    $("anUidTitle").dataset.playerUid = uid;
+    hydrateNames($("anUidCard"));
     $("anUidSub").textContent = `UID ${uid}${data.server ? ` · ${data.server}` : ""}${data.first_ts ? ` · since ${fmtDay(data.first_ts)}` : ""}`;
     const stats = [
       ["Today", data.today], ["This week", data.week], ["15 days", data.period15],

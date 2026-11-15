@@ -59,6 +59,75 @@ LIKE_API_SKIP_THRESHOLD = 210
 APP_VERSION = "3.0.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
+# Public player identity service (name / avatar / banner). Resolved server-side
+# so the browser never hits a cross-origin JSON endpoint; avatars are plain URLs.
+# Endpoints live only in .env (see .env.example); {uid} is substituted server-side.
+PLAYER_API_URL = os.getenv("PLAYER_API_URL", "")
+PLAYER_AVATAR_URL = os.getenv("PLAYER_AVATAR_URL", "")
+PLAYER_BANNER_URL = os.getenv("PLAYER_BANNER_URL", "")
+PLAYER_INFO_TTL = 6 * 3600
+PLAYER_INFO_RETRY_TTL = 60
+_PLAYER_INFO_CACHE = {}
+_PLAYER_INFO_LOCK = threading.Lock()
+
+# Free Fire game API hosts per region. Endpoints live only in .env; paths are appended in code.
+FF_API_IND = os.getenv("FF_API_IND", "").rstrip("/")
+FF_API_US = os.getenv("FF_API_US", "").rstrip("/")
+FF_API_DEFAULT = os.getenv("FF_API_DEFAULT", "").rstrip("/")
+
+
+def _ff_base(server_name):
+    if server_name == "IND":
+        return FF_API_IND
+    if server_name in {"BR", "US", "SAC", "NA"}:
+        return FF_API_US
+    return FF_API_DEFAULT
+
+
+def _player_info(uid):
+    """Return {uid, name, avatar, banner}; falls back to the avatar URL on error."""
+    uid = str(uid).strip()
+    data = {
+        "uid": uid, "name": None,
+        "avatar": PLAYER_AVATAR_URL.format(uid=uid),
+        "banner": PLAYER_BANNER_URL.format(uid=uid),
+    }
+    if not uid:
+        return data
+    if not PLAYER_API_URL:
+        return data
+    now = time.time()
+    with _PLAYER_INFO_LOCK:
+        hit = _PLAYER_INFO_CACHE.get(uid)
+        if hit:
+            ttl = PLAYER_INFO_TTL if hit["data"]["name"] else PLAYER_INFO_RETRY_TTL
+            if now - hit["ts"] < ttl:
+                return hit["data"]
+    try:
+        resp = requests.get(PLAYER_API_URL.format(uid=urllib.parse.quote(uid)), timeout=4)
+        payload = resp.json() if resp.ok else None
+        if isinstance(payload, dict):
+            name = str(payload.get("name") or "").strip()
+            if name:
+                data["name"] = name
+            if payload.get("avatar"):
+                data["avatar"] = str(payload["avatar"])
+            if payload.get("banner"):
+                data["banner"] = str(payload["banner"])
+    except (requests.RequestException, ValueError):
+        pass
+    with _PLAYER_INFO_LOCK:
+        _PLAYER_INFO_CACHE[uid] = {"ts": now, "data": data}
+    return data
+
+
+def _players_info(uids):
+    unique = list(dict.fromkeys(str(u).strip() for u in uids if str(u).strip()))
+    if not unique:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(unique))) as pool:
+        return dict(zip(unique, pool.map(_player_info, unique)))
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PWA_DIR = os.path.join(BASE_DIR, "static", "pwa")
 # PWA assets and share links must load without an owner session.
@@ -78,7 +147,7 @@ def log_event(msg, level="info"):
     print(f"📝 {msg}")
 
 TOKEN_FILE = "temp_tokens.json"
-TOKEN_API_URL = "https://jwt.tsunstudio.me/v1/auth/saeed"
+TOKEN_API_URL = os.getenv("TOKEN_API_URL", "")
 TOKEN_REFRESH_INTERVAL = 6 * 60 * 60
 TOKEN_RETRY_INTERVAL = 15 * 60
 TOKEN_REFRESH_MARGIN = 30 * 60
@@ -169,10 +238,13 @@ def _share_view(uid, server, data):
             return (item.get("label") or "")[:2]
 
     player = (data.get("player") or "").strip()
+    identity = _player_info(uid)
+    player = (identity.get("name") or player).strip()
     initial = re.search(r"[A-Za-z0-9]", player)
     return {
         "player": player or f"UID {uid}",
         "initial": initial.group(0).upper() if initial else "?",
+        "avatar": identity.get("avatar") or PLAYER_AVATAR_URL.format(uid=uid),
         "uid": uid, "server": server or "",
         "all_time": int(data.get("all_time") or 0), "today": int(data.get("today") or 0),
         "week": int(data.get("week") or 0), "period15": int(data.get("period15") or 0),
@@ -312,7 +384,7 @@ def pwa_asset(filename):
 def home():
     base_url = request.host_url.rstrip('/')
     if request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html":
-        return render_template("index.html", base_url=base_url)
+        return render_template("index.html", base_url=base_url, avatar_url=PLAYER_AVATAR_URL)
     return jsonify({
         "status": "Online",
         "developer": "TSun Studio",
@@ -757,12 +829,7 @@ def decode_protobuf(binary):
 
 def get_player_info(encrypted_uid, server_name, token):
     """Get player info with proper URL for each server (OB55)"""
-    if server_name == "IND":
-        url = "https://client.ind.freefiremobile.com/GetPlayerPersonalShow"
-    elif server_name in {"BR", "US", "SAC", "NA"}:
-        url = "https://client.us.freefiremobile.com/GetPlayerPersonalShow"
-    else:
-        url = "https://clientbp.ppmainecoonghj.com/GetPlayerPersonalShow"
+    url = _ff_base(server_name) + "/GetPlayerPersonalShow"
 
     edata = bytes.fromhex(encrypted_uid)
     headers = {
@@ -780,11 +847,7 @@ def get_player_info(encrypted_uid, server_name, token):
         return None
 
 def like_url_for(server_name):
-    if server_name == "IND":
-        return "https://client.ind.freefiremobile.com/LikeProfile"
-    if server_name in {"BR", "US", "SAC", "NA"}:
-        return "https://client.us.freefiremobile.com/LikeProfile"
-    return "https://clientbp.ppmainecoonghj.com/LikeProfile"
+    return _ff_base(server_name) + "/LikeProfile"
 
 
 async def _request_external_likes(uid, server_name):
@@ -1330,7 +1393,27 @@ def api_jobs():
     for job in store.list_jobs():
         job["running"] = job["id"] in running
         jobs_list.append(job)
+    identities = _players_info([job["uid"] for job in jobs_list])
+    for job in jobs_list:
+        info = identities.get(str(job["uid"])) or {}
+        job["avatar"] = info.get("avatar") or PLAYER_AVATAR_URL.format(uid=job["uid"])
+        job["player"] = info.get("name") or job.get("name") or f"UID {job['uid']}"
     return jsonify({"jobs": jobs_list, "running": sorted(running), "stats": store.job_stats()})
+
+
+@api.route("/player/<uid>")
+def api_player(uid):
+    if not _UID_RE.match(uid):
+        return jsonify({"error": "uid must be 5-15 digits"}), 400
+    return jsonify(_player_info(uid))
+
+
+@api.route("/players")
+def api_players():
+    uids = [u.strip() for u in request.args.get("uids", "").split(",") if u.strip()][:60]
+    if any(not _UID_RE.match(u) for u in uids):
+        return jsonify({"error": "uids must be 5-15 digits"}), 400
+    return jsonify({"players": _players_info(uids)})
 
 
 def _validate_job_payload(data, partial=False):
@@ -1406,6 +1489,8 @@ def api_jobs_create():
     fields, err = _validate_job_payload(data, partial=False)
     if err:
         return err
+    if not fields.get("name"):
+        fields["name"] = _player_info(fields["uid"]).get("name") or f"UID {fields['uid']}"
     job = store.create_job(**fields)
     job_engine.log_event(f"job #{job['id']} '{job['name']}' created for {job['uid']}/{job['server']}", "ok")
     return jsonify({"job": job}), 201
@@ -1419,6 +1504,8 @@ def api_jobs_update(job_id):
     fields, err = _validate_job_payload(data, partial=True)
     if err:
         return err
+    if "uid" in fields and not fields.get("name"):
+        fields["name"] = _player_info(fields["uid"]).get("name") or f"UID {fields['uid']}"
     job = store.update_job(job_id, **fields)
     job_engine.log_event(f"job #{job_id} updated", "ok")
     return jsonify({"job": job})

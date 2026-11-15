@@ -329,3 +329,63 @@ class TestShareView(unittest.TestCase):
             view = app._share_view("123456789", "PK", {"runs": 0})
         assert view["week_bars"] == []
         assert view["has_data"] is False
+
+    def test_avatar_uses_player_api_url(self):
+        with patch.object(app.store, "PK_TZ", self.PK), \
+             patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
+             patch.object(app.requests, "get", side_effect=app.requests.RequestException("down")):
+            view = app._share_view("7424529937", "PK", {"runs": 1, "player": "Stored"})
+        assert view["avatar"] == app.PLAYER_AVATAR_URL.format(uid="7424529937")
+        assert view["player"] == "Stored"
+
+
+class TestPlayerInfo(unittest.TestCase):
+    class Resp:
+        ok = True
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def setUp(self):
+        for name, val in (
+            ("PLAYER_API_URL", "https://player.test/account?uid={uid}"),
+            ("PLAYER_AVATAR_URL", "https://player.test/avatar?uid={uid}"),
+            ("PLAYER_BANNER_URL", "https://player.test/banner?uid={uid}"),
+        ):
+            p = patch.object(app, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_parses_name_avatar_banner(self):
+        payload = {"name": "Kaki", "avatar": "https://x/a", "banner": "https://x/b"}
+        with patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
+             patch.object(app.requests, "get", return_value=self.Resp(payload)) as g:
+            info = app._player_info("7424529937")
+        assert info["name"] == "Kaki"
+        assert info["avatar"] == "https://x/a"
+        assert info["banner"] == "https://x/b"
+        assert "uid=7424529937" in g.call_args[0][0]
+
+    def test_fallback_on_error(self):
+        with patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
+             patch.object(app.requests, "get", side_effect=app.requests.RequestException("down")):
+            info = app._player_info("7424529937")
+        assert info["name"] is None
+        assert info["avatar"] == app.PLAYER_AVATAR_URL.format(uid="7424529937")
+
+    def test_cache_hit_skips_refetch(self):
+        with patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
+             patch.object(app.requests, "get", return_value=self.Resp({"name": "Kaki"})) as g:
+            app._player_info("7424529937")
+            app._player_info("7424529937")
+        assert g.call_count == 1
+
+    def test_players_info_dedups(self):
+        with patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
+             patch.object(app.requests, "get", return_value=self.Resp({"name": "Kaki"})) as g:
+            result = app._players_info(["11111", "11111", "22222"])
+        assert set(result) == {"11111", "22222"}
+        assert g.call_count == 2
