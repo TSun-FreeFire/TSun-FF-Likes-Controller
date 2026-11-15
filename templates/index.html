@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v={{ asset_ver }}">
 </head>
 <body>
 
@@ -574,7 +574,7 @@
 <script>
 window.TSUN = { baseUrl: {{ base_url|tojson }}, avatarUrl: {{ avatar_url|tojson }} };
 </script>
-<script src="/static/js/app.js"></script>
-<script src="/static/js/pwa.js"></script>
+<script src="/static/js/app.js?v={{ asset_ver }}"></script>
+<script src="/static/js/pwa.js?v={{ asset_ver }}"></script>
 </body>
 </html>

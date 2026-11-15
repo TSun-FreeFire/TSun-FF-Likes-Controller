@@ -130,6 +130,20 @@ def _players_info(uids):
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PWA_DIR = os.path.join(BASE_DIR, "static", "pwa")
+
+
+def _asset_version():
+    """Cache-busting token for dashboard assets, derived from their mtime so any
+    edit to app.js/app.css/pwa.js forces browsers (and the service worker) to
+    fetch the new file instead of a stale cached copy."""
+    try:
+        return str(int(max(
+            os.path.getmtime(os.path.join(BASE_DIR, "static", "js", "app.js")),
+            os.path.getmtime(os.path.join(BASE_DIR, "static", "css", "app.css")),
+            os.path.getmtime(os.path.join(BASE_DIR, "static", "js", "pwa.js")),
+        )))
+    except OSError:
+        return APP_VERSION
 # PWA assets and share links must load without an owner session.
 PUBLIC_ENDPOINTS = frozenset({
     "login", "pwa_manifest", "pwa_service_worker", "pwa_asset", "share_page",
@@ -384,7 +398,7 @@ def pwa_asset(filename):
 def home():
     base_url = request.host_url.rstrip('/')
     if request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html":
-        return render_template("index.html", base_url=base_url, avatar_url=PLAYER_AVATAR_URL)
+        return render_template("index.html", base_url=base_url, avatar_url=PLAYER_AVATAR_URL, asset_ver=_asset_version())
     return jsonify({
         "status": "Online",
         "developer": "TSun Studio",
