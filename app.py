@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, send_from_directory, render_template, Blueprint, session, redirect, url_for
+from flask import Flask, Response, request, jsonify, send_from_directory, render_template, Blueprint, session, redirect, url_for
 import asyncio
 import hmac
 import secrets
@@ -43,7 +43,7 @@ COOKIE_SECURE_MODE = (os.getenv("SESSION_COOKIE_SECURE") or "auto").strip().lowe
 TRUST_PROXY = (os.getenv("TRUST_PROXY") or "0").strip() == "1"
 LOGIN_MAX_ATTEMPTS = 8
 LOGIN_WINDOW_SECONDS = 15 * 60
-SESSION_LIFETIME = timedelta(hours=12)
+SESSION_LIFETIME = timedelta(days=365)
 
 # External like service. Credentials stay server-side in .env and are never
 # sent to the browser.
@@ -60,7 +60,7 @@ APP_VERSION = "3.0.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side
-# so the browser never hits a cross-origin JSON endpoint; avatars are plain URLs.
+# so the browser never hits cross-origin JSON or image endpoints directly.
 # Endpoints live only in .env (see .env.example); {uid} is substituted server-side.
 PLAYER_API_URL = os.getenv("PLAYER_API_URL", "")
 PLAYER_AVATAR_URL = os.getenv("PLAYER_AVATAR_URL", "")
@@ -146,7 +146,7 @@ def _asset_version():
         return APP_VERSION
 # PWA assets and share links must load without an owner session.
 PUBLIC_ENDPOINTS = frozenset({
-    "login", "pwa_manifest", "pwa_service_worker", "pwa_asset", "share_page",
+    "login", "pwa_manifest", "pwa_service_worker", "pwa_asset", "share_page", "player_avatar",
 })
 SERVER_GROUPS = [
     {"file": "account_pk.txt", "servers": ["PK", "BD", "RU"], "label": "PK / BD / RU"},
@@ -181,6 +181,7 @@ app.secret_key = SECRET_KEY or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_REFRESH_EACH_REQUEST=True,
     PERMANENT_SESSION_LIFETIME=SESSION_LIFETIME,
 )
 if TRUST_PROXY:
@@ -258,7 +259,7 @@ def _share_view(uid, server, data):
     return {
         "player": player or f"UID {uid}",
         "initial": initial.group(0).upper() if initial else "?",
-        "avatar": identity.get("avatar") or PLAYER_AVATAR_URL.format(uid=uid),
+        "avatar": f"/player-avatar/{uid}",
         "uid": uid, "server": server or "",
         "all_time": int(data.get("all_time") or 0), "today": int(data.get("today") or 0),
         "week": int(data.get("week") or 0), "period15": int(data.get("period15") or 0),
@@ -352,6 +353,25 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/player-avatar/<uid>", methods=["GET"])
+def player_avatar(uid):
+    if not _UID_RE.match(uid) or not PLAYER_AVATAR_URL:
+        return Response(status=404)
+    try:
+        upstream = requests.get(
+            PLAYER_AVATAR_URL.format(uid=urllib.parse.quote(uid)), timeout=8,
+        )
+    except requests.RequestException:
+        return Response(status=502)
+    content_type = (upstream.headers.get("Content-Type") or "").split(";", 1)[0].lower()
+    if not upstream.ok or not content_type.startswith("image/"):
+        return Response(status=502)
+    resp = Response(upstream.content, content_type=content_type)
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 @app.route("/share/<uid>", methods=["GET"])
 def share_page(uid):
     server = (request.args.get("server") or "").strip().upper()
@@ -398,7 +418,7 @@ def pwa_asset(filename):
 def home():
     base_url = request.host_url.rstrip('/')
     if request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html":
-        return render_template("index.html", base_url=base_url, avatar_url=PLAYER_AVATAR_URL, asset_ver=_asset_version())
+        return render_template("index.html", base_url=base_url, avatar_url="/player-avatar/{uid}", asset_ver=_asset_version())
     return jsonify({
         "status": "Online",
         "developer": "TSun Studio",

@@ -44,7 +44,7 @@
   const scrollBehavior = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
 
   // ------------------------------------------------------- player identity
-  // Avatar URL template is injected from server config (PLAYER_AVATAR_URL in .env).
+  // Same-origin proxy avoids browser/ad-blocker rules for the external avatar host.
   const avatarUrl = (uid) => ((window.TSUN && window.TSUN.avatarUrl) || "").replace("{uid}", encodeURIComponent(uid));
   const initialOf = (name) => esc((name || "?").trim().charAt(0).toUpperCase() || "?");
   function avatarHtml(uid, name, cls = "avatar sm") {

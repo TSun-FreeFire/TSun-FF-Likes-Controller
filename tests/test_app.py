@@ -330,12 +330,12 @@ class TestShareView(unittest.TestCase):
         assert view["week_bars"] == []
         assert view["has_data"] is False
 
-    def test_avatar_uses_player_api_url(self):
+    def test_avatar_uses_same_origin_proxy(self):
         with patch.object(app.store, "PK_TZ", self.PK), \
              patch.dict(app._PLAYER_INFO_CACHE, {}, clear=True), \
              patch.object(app.requests, "get", side_effect=app.requests.RequestException("down")):
             view = app._share_view("7424529937", "PK", {"runs": 1, "player": "Stored"})
-        assert view["avatar"] == app.PLAYER_AVATAR_URL.format(uid="7424529937")
+        assert view["avatar"] == "/player-avatar/7424529937"
         assert view["player"] == "Stored"
 
 

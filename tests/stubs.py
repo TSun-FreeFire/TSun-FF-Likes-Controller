@@ -24,6 +24,7 @@ def install_runtime_stubs():
     # --- flask -----------------------------------------------------------
     _module("flask", {
         "Flask": lambda import_name: MagicMock(),
+        "Response": MagicMock(),
         "request": MagicMock(),
         "jsonify": MagicMock(),
         "send_from_directory": MagicMock(),
