@@ -346,6 +346,157 @@
   syncThemeToggle();
   $("retryView").addEventListener("click", () => { refreshStatus(); loadView(); });
 
+  // ============================================================ CUSTOM SELECT
+  // A Select composed from the same four behaviors Vercel's UI SDK builds
+  // one from — popup (anchored, flips, dismisses on outside click / Esc),
+  // listbox (arrow keys, Home/End), typeahead (type letters to jump) and
+  // selection (single choice, committed on Enter/click). The native
+  // <select> stays in the DOM as the source of truth: every existing
+  // .value read and "change" listener keeps working untouched.
+  const csRegistry = new Map();
+  let csOpenEntry = null;
+
+  function csOptions(entry) {
+    return Array.from(entry.sel.options).map((opt, i) => ({ label: opt.textContent, value: opt.value, i }));
+  }
+  function csRender(entry) {
+    const { sel, btn, label, pop } = entry;
+    const opts = csOptions(entry);
+    label.textContent = opts.length && sel.selectedIndex >= 0 ? opts[sel.selectedIndex].label : "Select";
+    btn.disabled = sel.disabled;
+    btn.setAttribute("aria-label", sel.getAttribute("aria-label") || label.textContent);
+    pop.innerHTML = opts.map((o) =>
+      `<div class="cs-opt" role="option" id="${entry.uid}-${o.i}" data-i="${o.i}" aria-selected="${o.i === sel.selectedIndex}">` +
+      `<span class="cs-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg></span>` +
+      `<span>${esc(o.label)}</span></div>`).join("");
+    entry.active = sel.selectedIndex >= 0 ? sel.selectedIndex : 0;
+  }
+  function csMarkActive(entry) {
+    entry.pop.querySelectorAll(".cs-opt").forEach((el) => {
+      const on = Number(el.dataset.i) === entry.active;
+      el.classList.toggle("active", on);
+      if (on) el.scrollIntoView({ block: "nearest" });
+    });
+    entry.btn.setAttribute("aria-activedescendant", `${entry.uid}-${entry.active}`);
+  }
+  function csOpen(entry) {
+    if (entry.btn.disabled) return;
+    csRender(entry);
+    if (!csOptions(entry).length) return;
+    if (csOpenEntry && csOpenEntry !== entry) csClose(csOpenEntry, false);
+    entry.pop.hidden = false;
+    entry.btn.setAttribute("aria-expanded", "true");
+    const rect = entry.btn.getBoundingClientRect();
+    entry.pop.classList.toggle("up", window.innerHeight - rect.bottom < 280 && rect.top > 280);
+    csMarkActive(entry);
+    csOpenEntry = entry;
+  }
+  function csClose(entry, refocus = true) {
+    entry.pop.hidden = true;
+    entry.btn.setAttribute("aria-expanded", "false");
+    entry.btn.removeAttribute("aria-activedescendant");
+    if (csOpenEntry === entry) csOpenEntry = null;
+    if (refocus) entry.btn.focus();
+  }
+  function csCommit(entry, idx) {
+    const { sel } = entry;
+    if (idx < 0 || idx >= sel.options.length) return;
+    if (sel.selectedIndex !== idx) {
+      sel.selectedIndex = idx;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    csRender(entry);
+  }
+  function csTypeahead(entry, char) {
+    const now = Date.now();
+    if (now - entry.typeTime > 600) entry.typeBuf = "";
+    entry.typeTime = now;
+    entry.typeBuf += char.toLowerCase();
+    const opts = csOptions(entry);
+    const start = (csOpenEntry === entry ? entry.active : entry.sel.selectedIndex) + 1;
+    for (let n = 0; n < opts.length; n++) {
+      const o = opts[(start + n) % opts.length];
+      if (o.label.toLowerCase().startsWith(entry.typeBuf)) {
+        if (csOpenEntry === entry) { entry.active = o.i; csMarkActive(entry); }
+        else csCommit(entry, o.i);
+        return;
+      }
+    }
+  }
+  function buildCustomSelect(sel) {
+    if (csRegistry.has(sel)) return;
+    const wrap = document.createElement("span");
+    wrap.className = "cs" + (sel.classList.contains("flat") ? " flat" : "");
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.classList.add("cs-native");
+    sel.tabIndex = -1;
+    sel.setAttribute("aria-hidden", "true");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cs-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    btn.innerHTML = `<span class="cs-label"></span><svg class="cs-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+    const pop = document.createElement("div");
+    pop.className = "cs-pop";
+    pop.setAttribute("role", "listbox");
+    pop.hidden = true;
+    wrap.appendChild(btn);
+    wrap.appendChild(pop);
+    const entry = { sel, wrap, btn, pop, label: btn.querySelector(".cs-label"), uid: `cs-${sel.id || Math.random().toString(36).slice(2, 7)}`, active: 0, typeBuf: "", typeTime: 0 };
+    csRegistry.set(sel, entry);
+    csRender(entry);
+    sel.addEventListener("focus", () => btn.focus());
+    new MutationObserver(() => csRender(entry)).observe(sel, { childList: true });
+    btn.addEventListener("click", () => { if (entry.pop.hidden) csOpen(entry); else csClose(entry); });
+    btn.addEventListener("keydown", (e) => {
+      const open = !entry.pop.hidden;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!open) { csOpen(entry); return; }
+        entry.active = Math.min(csOptions(entry).length - 1, Math.max(0, entry.active + (e.key === "ArrowDown" ? 1 : -1)));
+        csMarkActive(entry);
+      } else if (open && e.key === "Home") { e.preventDefault(); entry.active = 0; csMarkActive(entry); }
+      else if (open && e.key === "End") { e.preventDefault(); entry.active = csOptions(entry).length - 1; csMarkActive(entry); }
+      else if (open && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); csCommit(entry, entry.active); csClose(entry); }
+      else if (!open && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); csOpen(entry); }
+      else if (open && e.key === "Escape") { e.preventDefault(); csClose(entry); }
+      else if (open && e.key === "Tab") { csClose(entry, false); }
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { csTypeahead(entry, e.key); }
+    });
+    pop.addEventListener("pointerdown", (e) => {
+      const opt = e.target.closest(".cs-opt");
+      if (!opt) return;
+      e.preventDefault();
+      csCommit(entry, Number(opt.dataset.i));
+      csClose(entry);
+    });
+    pop.addEventListener("pointermove", (e) => {
+      const opt = e.target.closest(".cs-opt");
+      if (opt && Number(opt.dataset.i) !== entry.active) { entry.active = Number(opt.dataset.i); csMarkActive(entry); }
+    });
+  }
+  function syncCustomSelect(sel) { const entry = csRegistry.get(sel); if (entry) csRender(entry); }
+  $$("select.select").forEach((sel) => { try { buildCustomSelect(sel); } catch (err) { /* native select stays usable */ } });
+  document.addEventListener("pointerdown", (e) => {
+    if (csOpenEntry && !csOpenEntry.wrap.contains(e.target)) csClose(csOpenEntry, false);
+  });
+
+  // Roving focus for the sidebar tabs (UI SDK createRovingFocus pattern):
+  // arrow keys move between views, Home/End jump to the ends.
+  const tabList = $$(".tab");
+  document.querySelector(".tabs")?.addEventListener("keydown", (e) => {
+    const idx = tabList.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let next = null;
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") next = (idx + 1) % tabList.length;
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") next = (idx - 1 + tabList.length) % tabList.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabList.length - 1;
+    if (next !== null) { e.preventDefault(); tabList[next].focus(); }
+  });
+
   // ============================================================ DASHBOARD
   async function loadDashboard() {
     const results = await Promise.allSettled([
@@ -830,6 +981,7 @@
     setKind("interval");
     $("jobInterval").value = 60;
     $("jobIntervalUnit").value = "1";
+    syncCustomSelect($("jobIntervalUnit"));
     $("jobInterval").max = "4320";
     $("jobDaily").value = "09:00";
     $("jobMaxRuns").value = 0;
@@ -883,6 +1035,7 @@
     $("jobDailyField").hidden = kind !== "daily";
     $("jobInterval").disabled = kind !== "interval";
     $("jobIntervalUnit").disabled = kind !== "interval";
+    syncCustomSelect($("jobIntervalUnit"));
     $("jobDaily").disabled = kind !== "daily";
   }
   $("jobIntervalUnit").addEventListener("change", () => {
@@ -1115,6 +1268,8 @@
     }
     $("jobFormError").hidden = true;
     $("jobSubmit").textContent = "Save changes";
+    syncCustomSelect($("jobServer"));
+    syncCustomSelect($("jobIntervalUnit"));
   }
 
   async function loadJobLogs(jobId) {
@@ -1331,6 +1486,7 @@
     select.innerHTML = items.map((p) =>
       `<option value="${esc(p.key)}">${esc(p.label)}${p.current ? " (current)" : ""}</option>`).join("");
     if (selected && items.some((p) => p.key === selected)) select.value = selected;
+    syncCustomSelect(select);
   }
 
   function renderBars(listEl, items, labelFn, valueFn) {

@@ -306,6 +306,41 @@ footer{
 }
 .select:focus{box-shadow:var(--focus)}
 .select.flat{height:32px;width:auto;border-radius:10px}
+/* Custom select — UI SDK-style behaviors (popup + listbox + typeahead +
+   selection) over the native <select>, which stays as the data source. */
+.cs{position:relative;display:block}
+.cs-native{position:absolute!important;width:1px!important;height:1px!important;opacity:0;pointer-events:none}
+.cs-btn{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  height:38px;width:100%;padding:0 10px;border-radius:12px;cursor:pointer;
+  background:rgba(255,255,255,.65);border:1px solid rgba(255,255,255,.75);
+  font-size:13.5px;font-weight:600;color:var(--text);text-align:left;
+  transition:box-shadow var(--t-fast) var(--ease);
+}
+.cs-btn:focus-visible{box-shadow:var(--focus);outline:0}
+.cs-btn:disabled{opacity:.5;cursor:not-allowed}
+.cs-btn .cs-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs-chev{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.6;transition:transform var(--t-fast) var(--ease)}
+.cs-btn[aria-expanded="true"] .cs-chev{transform:rotate(180deg)}
+.cs.flat .cs-btn{height:32px;border-radius:10px}
+.filters .cs{width:auto;min-width:130px}
+.pager .cs{width:auto}
+.pager .cs-btn{height:32px}
+.head-actions .cs{width:auto}
+.cs-pop{
+  position:absolute;left:0;top:calc(100% + 6px);z-index:90;min-width:100%;
+  max-height:264px;overflow:auto;padding:5px;border-radius:14px;
+  background:var(--panel-strong);border:1px solid var(--glass-brd);box-shadow:var(--shadow);
+}
+.cs-pop.up{top:auto;bottom:calc(100% + 6px)}
+.cs-opt{
+  display:flex;align-items:center;gap:7px;padding:8px 9px;border-radius:9px;
+  font-size:13.5px;font-weight:600;color:var(--text);cursor:pointer;white-space:nowrap;
+}
+.cs-opt .cs-check{width:15px;height:15px;flex:none;visibility:hidden}
+.cs-opt .cs-check svg{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.cs-opt[aria-selected="true"] .cs-check{visibility:visible}
+.cs-opt.active{background:var(--accent-soft)}
 .check{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:13.5px;color:var(--muted);cursor:pointer}
 .check input{width:17px;height:17px;accent-color:var(--accent)}
 .seg{display:flex;gap:2px;padding:3px;background:rgba(53,50,62,.08);border-radius:12px}
@@ -691,6 +726,7 @@ footer{
   .operations-grid .btn-grid,.sysbar{grid-template-columns:repeat(2,1fr)}
   .head-actions{width:100%}
   .head-actions .select{flex:1}
+  .head-actions .cs{flex:1}
 }
 @media (max-width:420px){
   .servers{grid-template-columns:repeat(3,1fr)}
