@@ -21,8 +21,8 @@
     color-scheme: light;
     --panel:rgba(255,255,255,.66);
     --fill-2:rgba(255,255,255,.65);
-    --text:#35323e; --muted:rgba(53,50,62,.64); --subtle:rgba(53,50,62,.44);
-    --accent:#e85d7f;
+    --text:#35323e; --muted:#57545f; --subtle:#5a5663;
+    --accent:#b02a56;
     --orb:linear-gradient(135deg,#ffb59d 0%,#ff8e9e 52%,#f77fb1 100%);
     --danger:#e5484d;
     --font-display:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
@@ -82,12 +82,12 @@
   input:focus { outline: none; background: rgba(255,255,255,.95); box-shadow: var(--focus); }
   button {
     width: 100%; height: 48px; margin-top: 6px; border: 0; cursor: pointer;
-    border-radius: var(--pill); background: var(--orb); color: #fff;
+    border-radius: var(--pill); background: #37343f; color: #fff;
     font: 700 15px var(--font); letter-spacing: -.01em;
-    box-shadow: 0 14px 28px rgba(244,114,138,.38);
-    transition: filter .15s var(--ease), transform .15s var(--ease);
+    box-shadow: 0 14px 28px rgba(53,50,62,.30);
+    transition: background .15s var(--ease), transform .15s var(--ease);
   }
-  button:hover { filter: brightness(1.05); }
+  button:hover { background: #454250; }
   button:active { transform: scale(.98); }
   .error {
     margin: 0 0 16px; padding: 10px 14px; border-radius: 12px; text-align: left;
