@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6cfd9">
 <meta name="color-scheme" content="light">
+<script>(function(){try{var t=localStorage.getItem("tsun-theme");if(t==="mono"||t==="pastel")document.documentElement.dataset.theme=t;}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <title>{% if data %}{{ data.player }} · TSun player report{% else %}Share link · TSun{% endif %}</title>
 {% if data %}
@@ -165,6 +166,13 @@
   @media (prefers-reduced-motion:reduce) {
     * { transition:none !important; animation:none !important; }
   }
+  /* MONO THEME — pure black & white ink (follows the dashboard choice) */
+  :root[data-theme="mono"] { --accent:#1c1c1c; --muted:#3d3d3d; --subtle:#5a5a5a; }
+  :root[data-theme="mono"] body { background:#fdfcf8; }
+  :root[data-theme="mono"] body::before, :root[data-theme="mono"] body::after { display:none; }
+  :root[data-theme="mono"] .card, :root[data-theme="mono"] .stat { background:#fff; border-color:rgba(28,28,28,.35); box-shadow:4px 4px 0 rgba(28,28,28,.9); }
+  :root[data-theme="mono"] .hero-stat .stat-value { background:none; color:#1c1c1c; -webkit-text-fill-color:#1c1c1c; }
+  :root[data-theme="mono"] .avatar { background:#1c1c1c; color:#fff; }
 </style>
 </head>
 <body>

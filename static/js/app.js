@@ -331,6 +331,19 @@
   ["menuClose", "navBackdrop"].forEach((id) => $(id).addEventListener("click", () => { setDrawer(false); $("menuToggle").focus(); }));
   mobileNav.addEventListener("change", () => setDrawer(false));
   $("refreshView").addEventListener("click", () => { refreshStatus(); loadView(); });
+  const themeToggle = $("themeToggle");
+  const syncThemeToggle = () => {
+    const mono = document.documentElement.dataset.theme === "mono";
+    themeToggle.setAttribute("aria-pressed", String(mono));
+    themeToggle.title = mono ? "Pastel theme" : "Black & white theme";
+  };
+  themeToggle.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "mono" ? "pastel" : "mono";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("tsun-theme", next); } catch (e) { /* storage unavailable */ }
+    syncThemeToggle();
+  });
+  syncThemeToggle();
   $("retryView").addEventListener("click", () => { refreshStatus(); loadView(); });
 
   // ============================================================ DASHBOARD
