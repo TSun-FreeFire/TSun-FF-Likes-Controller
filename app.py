@@ -1186,6 +1186,11 @@ def execute_like(uid, server_name, source="manual", job_id=None, ip=None):
 
 @app.route('/like', methods=['GET'])
 def handle_requests():
+    # Defense in depth: the global before_request gate already requires an
+    # owner session, but /like spends real resources, so it re-checks here.
+    # It must never be reachable without authentication.
+    if session.get("owner") is not True:
+        return jsonify({"error": "Authentication required"}), 401
     uid = request.args.get("uid")
     server_name = request.args.get("server_name", "").upper()
     client_ip = request.remote_addr
@@ -1223,6 +1228,8 @@ def handle_requests():
 
 @app.route('/reset-cache', methods=['GET'])
 def reset_cache():
+    if session.get("owner") is not True:
+        return jsonify({"error": "Authentication required"}), 401
     liked_cache.clear()
     log_event("like cache cleared via /reset-cache", "warn")
     return jsonify({"message": "Cache cleared", "credit": "TSun Studio"})

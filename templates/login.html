@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#f6cfd9">
 <meta name="robots" content="noindex, nofollow">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="TSun">
 <title>Sign in · TSun Controller</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -15,69 +15,83 @@
 <link rel="icon" type="image/svg+xml" href="/pwa/tsun-ff-logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
 <style>
   :root {
-    color-scheme: dark;
-    --bg:#000000; --panel:#1c1c1e; --panel-2:#2c2c2e;
-    --fill:rgba(120,120,128,.32); --fill-2:rgba(120,120,128,.16);
-    --text:#f5f5f7; --muted:rgba(235,235,245,.62); --subtle:rgba(235,235,245,.38);
-    --accent:#ff9f0a; --accent-2:#ffb340; --accent-ink:#241200;
-    --danger:#ff453a;
-    --font-display:"Inter Tight",-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Helvetica,Arial,sans-serif;
-    --font:"Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Helvetica,Arial,sans-serif;
+    color-scheme: light;
+    --panel:rgba(255,255,255,.66);
+    --fill-2:rgba(255,255,255,.65);
+    --text:#35323e; --muted:#57545f; --subtle:#5a5663;
+    --accent:#b02a56;
+    --orb:linear-gradient(135deg,#ffb59d 0%,#ff8e9e 52%,#f77fb1 100%);
+    --danger:#e5484d;
+    --font-display:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    --font:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
     --pill:980px;
     --ease:cubic-bezier(.28,0,.22,1);
-    --focus:0 0 0 4px rgba(255,159,10,.30);
+    --focus:0 0 0 4px rgba(232,93,127,.22);
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
-    background: var(--bg); color: var(--text);
+    background:
+      radial-gradient(55% 42% at 10% -4%,rgba(255,183,150,.55),transparent 62%),
+      radial-gradient(46% 38% at 92% 6%,rgba(168,216,190,.42),transparent 62%),
+      radial-gradient(65% 55% at 78% 108%,rgba(178,164,240,.50),transparent 66%),
+      linear-gradient(135deg,#f8e0d2 0%,#f6cfd9 38%,#e6d5f3 72%,#cdc4ef 100%);
+    background-attachment: fixed;
+    color: var(--text);
     font: 14px/1.47 var(--font); letter-spacing: -.01em;
     -webkit-font-smoothing: antialiased;
   }
   .card {
-    width: 100%; max-width: 356px; padding: 8px 0 0;
+    width: 100%; max-width: 384px; padding: 34px 30px 28px;
     display: flex; flex-direction: column; align-items: stretch; text-align: center;
+    background: var(--panel);
+    -webkit-backdrop-filter: saturate(170%) blur(24px); backdrop-filter: saturate(170%) blur(24px);
+    border: 1px solid rgba(255,255,255,.65); border-radius: 28px;
+    box-shadow: 0 24px 48px rgba(146,110,160,.20), inset 0 1px 0 rgba(255,255,255,.7);
   }
   .logo {
-    display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 18px;
-    border-radius: 14px; background: #000; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+    display: grid; place-items: center; width: 60px; height: 60px; margin: 0 auto 18px;
+    border-radius: 50%; background: rgba(255,255,255,.9);
+    box-shadow: 0 10px 22px rgba(244,114,138,.28), inset 0 0 0 1px rgba(255,255,255,.8);
   }
-  .logo img { display: block; height: 32px; width: auto; }
+  .logo img { display: block; height: 34px; width: auto; }
   .eyebrow {
-    margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--accent);
+    margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--accent);
+    letter-spacing: .14em; text-transform: uppercase;
   }
   h1 {
-    margin: 0 0 8px; font-family: var(--font-display); font-size: 28px; font-weight: 600;
+    margin: 0 0 8px; font-family: var(--font-display); font-size: 29px; font-weight: 800;
     letter-spacing: -.015em; line-height: 1.1;
   }
   .sub { margin: 0 0 28px; color: var(--muted); font-size: 14px; }
   label {
     display: block; margin: 0 0 6px; text-align: left;
-    font-size: 12.5px; font-weight: 500; color: var(--muted);
+    font-size: 12.5px; font-weight: 600; color: var(--muted);
   }
   input {
     width: 100%; height: 46px; padding: 0 14px; margin-bottom: 14px;
-    border-radius: 12px; border: 1px solid transparent;
+    border-radius: 14px; border: 1px solid rgba(255,255,255,.75);
     background: var(--fill-2); color: var(--text);
-    font: 500 16px var(--font); letter-spacing: -.01em; text-align: left;
+    font: 600 16px var(--font); letter-spacing: -.01em; text-align: left;
     transition: box-shadow .15s var(--ease), background .15s var(--ease);
   }
-  input::placeholder { color: var(--subtle); font-weight: 400; }
-  input:focus { outline: none; background: rgba(120,120,128,.08); box-shadow: var(--focus); }
+  input::placeholder { color: var(--subtle); font-weight: 500; }
+  input:focus { outline: none; background: rgba(255,255,255,.95); box-shadow: var(--focus); }
   button {
-    width: 100%; height: 46px; margin-top: 6px; border: 0; cursor: pointer;
-    border-radius: var(--pill); background: var(--accent); color: var(--accent-ink);
-    font: 600 15px var(--font); letter-spacing: -.01em;
+    width: 100%; height: 48px; margin-top: 6px; border: 0; cursor: pointer;
+    border-radius: var(--pill); background: #37343f; color: #fff;
+    font: 700 15px var(--font); letter-spacing: -.01em;
+    box-shadow: 0 14px 28px rgba(53,50,62,.30);
     transition: background .15s var(--ease), transform .15s var(--ease);
   }
-  button:hover { background: var(--accent-2); }
+  button:hover { background: #454250; }
   button:active { transform: scale(.98); }
   .error {
     margin: 0 0 16px; padding: 10px 14px; border-radius: 12px; text-align: left;
-    background: rgba(255,69,58,.16); color: #ff8078; font-size: 13px; font-weight: 500;
+    background: rgba(229,72,77,.12); color: #c62f35; font-size: 13px; font-weight: 600;
   }
   .foot {
     margin: 26px 0 0; font-size: 12px; color: var(--subtle);
