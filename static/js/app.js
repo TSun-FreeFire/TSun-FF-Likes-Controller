@@ -364,7 +364,8 @@
   function csRender(entry) {
     const { sel, btn, label, pop } = entry;
     const opts = csOptions(entry);
-    label.textContent = opts.length && sel.selectedIndex >= 0 ? opts[sel.selectedIndex].label : "Select";
+    label.textContent = opts.length && sel.selectedIndex >= 0 ? opts[sel.selectedIndex].label : "—";
+    btn.classList.toggle("cs-empty", !opts.length);
     btn.disabled = sel.disabled;
     btn.setAttribute("aria-label", sel.getAttribute("aria-label") || label.textContent);
     pop.innerHTML = opts.map((o) =>
