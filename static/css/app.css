@@ -341,6 +341,7 @@ footer{
 .cs-opt .cs-check svg{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .cs-opt[aria-selected="true"] .cs-check{visibility:visible}
 .cs-opt.active{background:var(--accent-soft)}
+.cs-btn.cs-empty .cs-label{color:var(--muted)}
 .check{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:13.5px;color:var(--muted);cursor:pointer}
 .check input{width:17px;height:17px;accent-color:var(--accent)}
 .seg{display:flex;gap:2px;padding:3px;background:rgba(53,50,62,.08);border-radius:12px}
@@ -740,6 +741,30 @@ footer{
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+
+/* ---------- mobile PWA: performance & fit ----------
+   The pastel glass look leans on backdrop blur, which Android browsers
+   re-rasterize for every card on every scroll frame - the result is the
+   tearing and ghosting seen in the installed PWA. On small screens drop
+   the blur on large surfaces (near-solid glass instead), stop the
+   per-card entrance animation, and slim the topbar to what fits. */
+@media (max-width:900px){
+  .card,.job-card,.account-card,.stat-card,.sidebar,.topbar{
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+  .card,.job-card,.account-card,.topbar{background:var(--panel-3)}
+  .view>*{animation:none}
+}
+@media (max-width:700px){
+  .last-updated{display:none}
+  .header-workspace{display:none}
+}
+@media (max-width:560px){
+  .header-actions{gap:6px}
+  .header-actions .btn.small{padding:0 9px}
+  .header-actions .btn.small span{display:none}
+}
+
 
 /* ================================================================
    MONO THEME — pure black & white ink on paper (data-theme="mono")
