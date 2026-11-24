@@ -301,7 +301,7 @@ class TestAnalyticsPeriods(unittest.TestCase):
         assert result["months"][0]["likes"] == 5
 
 
-class TestAnalyticsUidWeeks(unittest.TestCase):
+class TestAnalyticsUidWeekClamp(unittest.TestCase):
     def test_weeks_start_from_november_2026(self):
         # The site launched 1 Nov 2026: UID week buckets must not reach
         # back into September/October, matching analytics_periods.
