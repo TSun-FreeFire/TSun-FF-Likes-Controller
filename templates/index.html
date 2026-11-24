@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#f6cfd9">
 <meta name="color-scheme" content="light">
+<script>(function(){try{var t=localStorage.getItem("tsun-theme");if(t==="mono"||t==="pastel"){document.documentElement.dataset.theme=t;if(t==="mono"){var m=document.querySelector("meta[name=theme-color]");if(m)m.setAttribute("content","#fdfcf8");}}}catch(e){}})();</script>
 <meta name="description" content="TSun Controller — Free Fire Like API control panel: send likes, cron jobs, history, accounts and live logs.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -53,6 +54,7 @@
   <div class="header-actions">
     <span id="lastUpdated" class="last-updated">Not yet updated</span>
     <span class="pill" id="statusPill"><span class="dot" aria-hidden="true"></span><span id="statusPillText">connecting…</span></span>
+    <button type="button" class="icon-btn" id="themeToggle" aria-label="Toggle black and white theme" aria-pressed="false" title="Black &amp; white theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor" stroke="none"/></svg></button>
     <button type="button" class="btn small" id="refreshView" aria-label="Refresh current view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg><span>Refresh</span></button>
     <a class="btn small" href="/logout" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg><span>Sign out</span></a>
   </div>
