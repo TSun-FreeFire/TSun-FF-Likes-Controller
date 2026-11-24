@@ -752,7 +752,7 @@ footer{
   .card,.job-card,.account-card,.stat-card,.sidebar,.topbar{
     -webkit-backdrop-filter:none;backdrop-filter:none;
   }
-  .card,.job-card,.account-card,.topbar{background:var(--panel-3)}
+  .card:not(.logs-card),.job-card,.account-card,.topbar{background:var(--panel-3)}
   .view>*{animation:none}
 }
 @media (max-width:700px){
