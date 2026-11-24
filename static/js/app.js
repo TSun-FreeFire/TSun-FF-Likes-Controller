@@ -336,6 +336,8 @@
     const mono = document.documentElement.dataset.theme === "mono";
     themeToggle.setAttribute("aria-pressed", String(mono));
     themeToggle.title = mono ? "Pastel theme" : "Black & white theme";
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute("content", mono ? "#fdfcf8" : "#f6cfd9");
   };
   themeToggle.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "mono" ? "pastel" : "mono";

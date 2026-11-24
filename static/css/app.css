@@ -330,7 +330,7 @@ footer{
 .cs-pop{
   position:absolute;left:0;top:calc(100% + 6px);z-index:90;min-width:100%;
   max-height:264px;overflow:auto;padding:5px;border-radius:14px;
-  background:var(--panel-strong);border:1px solid var(--glass-brd);box-shadow:var(--shadow);
+  background:var(--panel-3);border:1px solid var(--glass-brd);box-shadow:var(--shadow);
 }
 .cs-pop.up{top:auto;bottom:calc(100% + 6px)}
 .cs-opt{
@@ -746,7 +746,10 @@ footer{
    Toggled from the top bar; the choice is stored per browser.
    ================================================================ */
 :root[data-theme="mono"]{
-  --panel:#ffffff;--panel-strong:#ffffff;
+  --panel:#ffffff;--panel-2:#ffffff;--panel-3:#ffffff;--panel-solid:#ffffff;--panel-strong:#ffffff;
+  --border:rgba(28,28,28,.16);--border-strong:rgba(28,28,28,.42);
+  --fill:rgba(28,28,28,.07);--fill-2:#ffffff;--fill-3:rgba(28,28,28,.05);
+  --vibrancy:#ffffff;
   --glass-brd:rgba(28,28,28,.38);--glass-hi:transparent;
   --line:rgba(28,28,28,.20);--line-strong:rgba(28,28,28,.45);
   --text:#1c1c1c;--muted:#3d3d3d;--subtle:#5a5a5a;
@@ -758,7 +761,7 @@ footer{
   --danger:#1c1c1c;--danger-soft:rgba(28,28,28,.08);
   --info:#1c1c1c;--info-soft:rgba(28,28,28,.08);
   --shadow:5px 5px 0 rgba(28,28,28,.9);--shadow-sm:3px 3px 0 rgba(28,28,28,.9);
-  --focus:rgba(28,28,28,.30);
+  --focus:0 0 0 4px rgba(28,28,28,.30);
 }
 :root[data-theme="mono"] body{background:#fdfcf8}
 :root[data-theme="mono"] body::before,:root[data-theme="mono"] body::after{display:none}
@@ -768,7 +771,9 @@ footer{
 :root[data-theme="mono"] .btn.primary,:root[data-theme="mono"] .primary-btn{background:#1c1c1c;box-shadow:3px 3px 0 rgba(28,28,28,.9)}
 :root[data-theme="mono"] .btn.primary:hover,:root[data-theme="mono"] .primary-btn:hover{background:#000}
 :root[data-theme="mono"] .hero::after{display:none}
-:root[data-theme="mono"] .avatar{color:#fff}
+:root[data-theme="mono"] .avatar{background:#1c1c1c;color:#fff;box-shadow:3px 3px 0 rgba(28,28,28,.35)}
+:root[data-theme="mono"] .avatar.grey{background:rgba(28,28,28,.12);color:#1c1c1c;box-shadow:none}
+:root[data-theme="mono"] .m-expiring{background:#8a8a8a}
 :root[data-theme="mono"] .seg.ind{stroke:#6f6f6f}
 :root[data-theme="mono"] .seg.br{stroke:#a8a8a8}
 :root[data-theme="mono"] .seg.other{stroke:#d9d9d9}
@@ -776,8 +781,9 @@ footer{
 :root[data-theme="mono"] .view-notice[data-state="stale"]{background:rgba(28,28,28,.07);color:#1c1c1c}
 :root[data-theme="mono"] .form-error{color:#1c1c1c}
 :root[data-theme="mono"] .toast{background:#1c1c1c;box-shadow:3px 3px 0 rgba(28,28,28,.45)}
-:root[data-theme="mono"] .log-line.l-ok{color:#e8e8e8}
-:root[data-theme="mono"] .log-line.l-warn{color:#bdbdbd}
-:root[data-theme="mono"] .log-line.l-error{color:#ffffff;font-weight:700}
-:root[data-theme="mono"] .log-line.l-info{color:#d6d6d6}
+:root[data-theme="mono"] .loglist li.ok .log-msg{color:#e8e8e8}
+:root[data-theme="mono"] .loglist li.warn .log-msg{color:#bdbdbd}
+:root[data-theme="mono"] .loglist li.error{background:rgba(255,255,255,.14)}
+:root[data-theme="mono"] .loglist li.error .log-msg{color:#ffffff;font-weight:700}
+:root[data-theme="mono"] .loglist li.info .log-msg{color:#d6d6d6}
 :root[data-theme="mono"] .log-head .dot-live{background:#ffffff}
