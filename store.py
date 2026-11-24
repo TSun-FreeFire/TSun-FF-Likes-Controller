@@ -2,7 +2,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import psycopg2
 from psycopg2.extensions import parse_dsn
@@ -312,17 +312,26 @@ def analytics_periods(weeks=16, months=18, now=None):
     today = current.date()
     week_start = _week_start(today)
     month_start = _month_start(today)
+    history_start = date(2026, 11, 1)
+    week_count = (week_start - history_start).days // 7 + 1
+    month_count = (month_start.year - history_start.year) * 12 + month_start.month - history_start.month + 1
     windows = []
-    for index in range(max(1, int(weeks))):
-        start = _day_start(week_start - timedelta(days=7 * index))
-        end = start + timedelta(days=7)
+    for index in range(max(1, int(weeks), week_count)):
+        window_date = week_start - timedelta(days=7 * index)
+        if window_date + timedelta(days=7) <= history_start:
+            continue
+        start = _day_start(max(window_date, history_start))
+        end = _day_start(window_date + timedelta(days=7))
         windows.append({
             "kind": "week", "key": start.date().isoformat(),
             "label": _range_label(start, end), "start_ts": start.timestamp(),
             "end_ts": end.timestamp(), "current": index == 0,
         })
-    for index in range(max(1, int(months))):
-        start = _day_start(_shift_month(month_start, -index))
+    for index in range(max(1, int(months), month_count)):
+        window_date = _shift_month(month_start, -index)
+        if window_date < history_start:
+            continue
+        start = _day_start(window_date)
         end = _day_start(_shift_month(month_start, -index + 1))
         windows.append({
             "kind": "month", "key": start.date().strftime("%Y-%m"),
@@ -483,14 +492,19 @@ def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
         (starts[0], starts[1], starts[2], starts[3]) + tuple(args), fetch="one",
     ) or {}
     month_start = _month_start((now or datetime.now(PK_TZ)).date())
+    history_start = date(2026, 11, 1)
     join_clause = "h.uid = %s"
     join_args = [str(uid)]
     if server:
         join_clause += " AND h.server = %s"
         join_args.append(str(server))
+    month_count = (month_start.year - history_start.year) * 12 + month_start.month - history_start.month + 1
     windows = []
-    for index in range(max(1, int(months))):
-        start = _day_start(_shift_month(month_start, -index))
+    for index in range(max(1, int(months), month_count)):
+        window_date = _shift_month(month_start, -index)
+        if window_date < history_start:
+            continue
+        start = _day_start(window_date)
         end = _day_start(_shift_month(month_start, -index + 1))
         windows.append({
             "key": start.date().strftime("%Y-%m"), "label": start.strftime("%B %Y"),

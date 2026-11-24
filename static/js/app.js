@@ -1619,8 +1619,8 @@
     ];
     $("anUidStats").innerHTML = stats.map(([label, value]) =>
       `<div class="stat-box"><p class="stat-label">${label}</p><p class="stat-value">${fmt(value)}</p></div>`).join("");
-    renderBars($("anUidChart"), (data.months || []).slice(-12),
-      (p) => new Date(`${p.key}-01T12:00:00`).toLocaleDateString(undefined, { month: "short" }),
+    renderBars($("anUidChart"), (data.weeks || []).slice(-12),
+      (p) => new Date(`${p.key}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
       (p) => p.likes);
   }
 
