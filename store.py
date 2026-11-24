@@ -514,8 +514,11 @@ def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
     week_anchor = _week_start(today)
     week_windows = []
     for index in range(max(1, int(weeks))):
-        start = _day_start(week_anchor - timedelta(days=7 * index))
-        end = start + timedelta(days=7)
+        window_date = week_anchor - timedelta(days=7 * index)
+        if window_date + timedelta(days=7) <= history_start:
+            continue
+        start = _day_start(max(window_date, history_start))
+        end = _day_start(window_date + timedelta(days=7))
         week_windows.append({
             "key": start.date().isoformat(), "label": _range_label(start, end),
             "start_ts": start.timestamp(), "end_ts": end.timestamp(),

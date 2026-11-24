@@ -299,3 +299,26 @@ class TestAnalyticsPeriods(unittest.TestCase):
         assert result["weeks"][0]["current"] is True
         assert result["months"][0]["key"] == "2026-01"
         assert result["months"][0]["likes"] == 5
+
+
+class TestAnalyticsUidWeeks(unittest.TestCase):
+    def test_weeks_start_from_november_2026(self):
+        # The site launched 1 Nov 2026: UID week buckets must not reach
+        # back into September/October, matching analytics_periods.
+        now = datetime(2026, 11, 24, 12, 0, tzinfo=store.PK_TZ)
+
+        def fake(sql, args=(), fetch=None):
+            for alias in ("months", "weeks", "days"):
+                if f"AS {alias}" in sql:
+                    # Mirror the SQL ORDER BY start_ts of the real queries.
+                    rows = sorted(args[0], key=lambda w: w["start_ts"])
+                    return {alias: [{**w, "likes": 0, "runs": 0} for w in rows]}
+            return {}
+
+        with patch.object(store, "query", side_effect=fake):
+            result = store.analytics_uid("123456789", None, now=now)
+        week_keys = [w["key"] for w in result["weeks"]]
+        assert week_keys == [
+            "2026-11-01", "2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23",
+        ], week_keys
+        assert [m["key"] for m in result["months"]] == ["2026-11"]
