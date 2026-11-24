@@ -763,7 +763,12 @@ footer{
   --shadow:5px 5px 0 rgba(28,28,28,.9);--shadow-sm:3px 3px 0 rgba(28,28,28,.9);
   --focus:0 0 0 4px rgba(28,28,28,.30);
 }
-:root[data-theme="mono"] body{background:#fdfcf8}
+:root[data-theme="mono"] body{
+  background:
+    radial-gradient(circle at 10% 0%,rgba(170,195,230,.17),transparent 32%),
+    radial-gradient(circle at 95% 90%,rgba(190,180,225,.12),transparent 30%),
+    #F1F4F8;
+}
 :root[data-theme="mono"] body::before,:root[data-theme="mono"] body::after{display:none}
 :root[data-theme="mono"] .bg-decor{display:none}
 :root[data-theme="mono"] ::selection{background:rgba(28,28,28,.16)}
