@@ -124,8 +124,10 @@
   .chart-axis-label { fill:var(--subtle); font:600 10.5px var(--font); font-variant-numeric:tabular-nums; pointer-events:none; }
   .chart-area { pointer-events:none; }
   .chart-line { fill:none; stroke:var(--accent); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
-  .chart-point { fill:var(--accent); stroke:#ffffff; stroke-width:2; cursor:crosshair; outline:none; transition:r .15s ease,stroke .15s ease; }
-  .chart-point:hover,.chart-point.active,.chart-point:focus-visible { r:5px; stroke:var(--text); }
+  .chart-point { fill:var(--accent); stroke:#ffffff; stroke-width:2; cursor:crosshair; outline:none; transition:r .15s ease,stroke .15s ease,stroke-width .15s ease; }
+  .chart-point:hover,.chart-point.active,.chart-point:focus-visible { r:6.5px; stroke:var(--text); stroke-width:3; }
+  .chart-value { fill:var(--muted); font:600 10.5px var(--font); font-variant-numeric:tabular-nums; pointer-events:none; transition:fill .15s ease; }
+  .chart-value.active { fill:var(--text); font-weight:800; }
   .chart-tooltip {
     position:absolute; z-index:5; max-width:calc(100% - 16px); padding:8px 11px;
     border:1px solid var(--line); border-radius:10px; background:var(--surface);
@@ -317,7 +319,7 @@
     const width = Math.round(wrap.clientWidth);
     if (width < 120) return;
     const height = width < 480 ? 190 : 212;
-    const left = 42, right = 12, top = 16, bottom = height - 30;
+    const left = 42, right = 12, top = 30, bottom = height - 30;
     const plotWidth = width - left - right, plotHeight = bottom - top;
     const peak = Math.max(1, ...state.items.map((item) => item.value));
     const roughMax = peak * 1.1;
@@ -345,20 +347,30 @@
       return `<text class="chart-axis-label" x="${point.x.toFixed(2)}" y="${height - 8}" text-anchor="${anchor}">${esc(point.label)}</text>`;
     }).join("");
     const circles = points.map((point) => `<circle class="chart-point" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="4" tabindex="0" role="img" aria-label="${esc(point.full)}: ${fmt(point.value)} likes"></circle>`).join("");
+    // Value labels are always visible (no hover needed). On dense charts
+    // only the x-label subset is labelled, to keep them readable.
+    const valueIndexes = points.length <= 16 ? new Set(points.map((_, i) => i)) : labelIndexes;
+    const values = points.map((point, index) => {
+      if (!valueIndexes.has(index)) return "";
+      const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+      return `<text class="chart-value" data-vi="${index}" x="${point.x.toFixed(2)}" y="${(point.y - 10).toFixed(2)}" text-anchor="${anchor}">${fmt(point.value)}</text>`;
+    }).join("");
     wrap.innerHTML = `<svg class="chart-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(state.title)}">
       <title>${esc(state.title)}</title>
       <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--accent)" stop-opacity=".04"></stop></linearGradient></defs>
       ${yLabels}${xLabels}
       <path class="chart-area" d="${area}" fill="url(#${gradientId})"></path>
       <path class="chart-line" d="${line}"></path>
-      ${circles}
+      ${circles}${values}
     </svg><div class="chart-tooltip" role="tooltip" hidden></div>`;
     const tooltip = wrap.querySelector(".chart-tooltip");
     wrap.querySelectorAll(".chart-point").forEach((point, index) => {
       const item = points[index];
       const show = () => {
         wrap.querySelectorAll(".chart-point.active").forEach((active) => active.classList.remove("active"));
+        wrap.querySelectorAll(".chart-value.active").forEach((active) => active.classList.remove("active"));
         point.classList.add("active");
+        wrap.querySelector(`.chart-value[data-vi="${index}"]`)?.classList.add("active");
         tooltip.innerHTML = `<strong>${fmt(item.value)} likes</strong><span>${esc(item.full)}</span>`;
         tooltip.hidden = false;
         const half = tooltip.offsetWidth / 2;
@@ -369,6 +381,7 @@
       const hide = () => {
         if (document.activeElement === point) return;
         point.classList.remove("active");
+        wrap.querySelector(`.chart-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       };
       point.addEventListener("mouseenter", show);
@@ -376,6 +389,7 @@
       point.addEventListener("focus", show);
       point.addEventListener("blur", () => {
         point.classList.remove("active");
+        wrap.querySelector(`.chart-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       });
       point.addEventListener("pointerdown", show);

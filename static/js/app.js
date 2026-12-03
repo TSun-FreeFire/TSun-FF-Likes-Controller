@@ -121,8 +121,25 @@
   }
 
   async function copy(text, msg) {
-    try { await navigator.clipboard.writeText(text); toast(msg || "Copied"); }
-    catch { toast("Couldn't copy"); }
+    // Clipboard API first; on non-secure pages (or when it is denied)
+    // fall back to the legacy textarea copy — never a prompt popup.
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(msg || "Copied");
+      return;
+    } catch { /* fall through to the legacy copy */ }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      toast(ok ? (msg || "Copied") : "Couldn't copy");
+    } catch { toast("Couldn't copy"); }
   }
 
   const confirmState = { resolver: null };
@@ -1720,12 +1737,7 @@
       if (error.code !== 401) toast(error.message);
       return;
     }
-    try {
-      await navigator.clipboard.writeText(share.url);
-      toast("Share link copied");
-    } catch {
-      window.prompt("Copy this share link", share.url);
-    }
+    await copy(share.url, "Share link copied");
   });
   $("anUidClose").addEventListener("click", () => {
     an.uid = null;
