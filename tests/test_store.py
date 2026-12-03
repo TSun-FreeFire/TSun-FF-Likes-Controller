@@ -235,29 +235,74 @@ class TestListJobs(unittest.TestCase):
         assert "h.ok = 1" in sql
 
 
+def _json_windows(params):
+    """Extract the (months, weeks, days) window lists from query params.
+
+    Real psycopg2 wraps them in Json objects (.adapted); the test stubs
+    use an identity Json, so raw lists appear instead.
+    """
+    out = []
+    for a in params:
+        if hasattr(a, "adapted"):
+            out.append(a.adapted)
+        elif isinstance(a, list) and a and isinstance(a[0], dict) and "start_ts" in a[0]:
+            out.append(a)
+    return out
+
+
 class TestAnalyticsUidWeeks(unittest.TestCase):
+    def setUp(self):
+        store._ANALYTICS_UID_CACHE.clear()
+
     def test_weeks_present_and_window_count(self):
-        totals = {"player": "Hero", "today": 1, "week": 2, "period15": 3,
-                  "month": 4, "all_likes": 10, "all_runs": 5,
-                  "first_ts": 1.0, "last_ts": 2.0}
-        weeks_payload = {"weeks": [
-            {"key": "2026-11-09", "label": "09 Nov – 15 Nov",
-             "start_ts": 1.0, "end_ts": 2.0, "likes": 7, "runs": 2},
-        ]}
-        with patch.object(store, "query", side_effect=[
-            totals, {"months": []}, weeks_payload, {"days": []},
-        ]) as q:
+        combined = {
+            "totals": {"player": "Hero", "today": 1, "week": 2, "period15": 3,
+                       "month": 4, "all_likes": 10, "all_runs": 5,
+                       "first_ts": 1.0, "last_ts": 2.0},
+            "months": [],
+            "weeks": [
+                {"key": "2026-11-09", "label": "09 Nov \u2013 15 Nov",
+                 "start_ts": 1.0, "end_ts": 2.0, "likes": 7, "runs": 2},
+            ],
+            "days": [],
+        }
+        with patch.object(store, "query", return_value=combined) as q:
             result = store.analytics_uid("123456789", weeks=3)
         assert "weeks" in result
         assert result["weeks"][0]["key"] == "2026-11-09"
         assert result["weeks"][0]["likes"] == 7
         assert result["weeks"][0]["runs"] == 2
-        # The weekly query (3rd call) receives exactly `weeks` windows,
-        # each keyed by an ISO date and spaced 7 days apart.
-        weekly_windows = q.call_args_list[2].args[1][0]
+        # Speed contract: totals + months + weeks + days come from ONE
+        # database call (each round-trip to Supabase costs ~1s).
+        assert q.call_count == 1
+        params = q.call_args.args[1]
+        json_windows = _json_windows(params)
+        assert len(json_windows) == 3
+        weekly_windows = json_windows[1]
         assert len(weekly_windows) == 3
         spans = [w["end_ts"] - w["start_ts"] for w in weekly_windows]
         assert all(abs(s - 7 * 86400) < 1 for s in spans)
+
+
+class TestAnalyticsUidCache(unittest.TestCase):
+    def setUp(self):
+        store._ANALYTICS_UID_CACHE.clear()
+
+    def test_second_call_within_ttl_uses_cache(self):
+        combined = {"totals": {}, "months": [], "weeks": [], "days": []}
+        with patch.object(store, "query", return_value=combined) as q:
+            store.analytics_uid("123456789")
+            store.analytics_uid("123456789")
+        assert q.call_count == 1
+
+    def test_record_history_clears_cache(self):
+        combined = {"totals": {}, "months": [], "weeks": [], "days": []}
+        with patch.object(store, "query", return_value=combined) as q:
+            store.analytics_uid("123456789")
+            store.record_history("123456789", "PK", given=10, ok=1)
+            store.analytics_uid("123456789")
+        # 1st analytics + record_history insert + 2nd analytics (cache cleared)
+        assert q.call_count == 3
 
 
 class TestAnalyticsPeriod(unittest.TestCase):
@@ -319,12 +364,14 @@ class TestAnalyticsUidWeekClamp(unittest.TestCase):
         now = datetime(2026, 11, 24, 12, 0, tzinfo=store.PK_TZ)
 
         def fake(sql, args=(), fetch=None):
-            for alias in ("months", "weeks", "days"):
-                if f"AS {alias}" in sql:
-                    # Mirror the SQL ORDER BY start_ts of the real queries.
-                    rows = sorted(args[0], key=lambda w: w["start_ts"])
-                    return {alias: [{**w, "likes": 0, "runs": 0} for w in rows]}
-            return {}
+            json_windows = _json_windows(args)
+            assert len(json_windows) == 3
+            out = {"totals": {}}
+            for alias, windows in zip(("months", "weeks", "days"), json_windows):
+                # Mirror the SQL ORDER BY start_ts of the real query.
+                rows = sorted(windows, key=lambda w: w["start_ts"])
+                out[alias] = [{**w, "likes": 0, "runs": 0} for w in rows]
+            return out
 
         with patch.object(store, "query", side_effect=fake):
             result = store.analytics_uid("123456789", None, now=now)

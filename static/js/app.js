@@ -579,7 +579,7 @@
     if (width < 120) return;
     const compact = wrap.classList.contains("compact");
     const height = compact ? 176 : 214;
-    const left = 42, right = 12, top = 16, bottom = height - 30;
+    const left = 42, right = 12, top = 30, bottom = height - 30;
     const plotWidth = width - left - right, plotHeight = bottom - top;
     const peak = Math.max(1, ...state.items.map((item) => item.value));
     const roughMax = peak * 1.1;
@@ -607,20 +607,30 @@
       return `<text class="line-axis-label" x="${point.x.toFixed(2)}" y="${height - 8}" text-anchor="${anchor}">${esc(point.label)}</text>`;
     }).join("");
     const circles = points.map((point) => `<circle class="line-point" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="4" tabindex="0" role="img" aria-label="${esc(point.full)}: ${fmt(point.value)} likes"></circle>`).join("");
+    // Value labels are always visible (no hover needed). On dense charts
+    // only the x-label subset is labelled, to keep them readable.
+    const valueIndexes = points.length <= 16 ? new Set(points.map((_, i) => i)) : labelIndexes;
+    const values = points.map((point, index) => {
+      if (!valueIndexes.has(index)) return "";
+      const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+      return `<text class="line-value" data-vi="${index}" x="${point.x.toFixed(2)}" y="${(point.y - 10).toFixed(2)}" text-anchor="${anchor}">${fmt(point.value)}</text>`;
+    }).join("");
     wrap.innerHTML = `<svg class="line-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(state.title)}">
       <title>${esc(state.title)}</title>
       <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--accent)" stop-opacity=".04"></stop></linearGradient></defs>
       ${yLabels}${xLabels}
       <path class="line-area" d="${area}" fill="url(#${gradientId})"></path>
       <path class="line-stroke" d="${line}"></path>
-      ${circles}
+      ${circles}${values}
     </svg><div class="line-tooltip" role="tooltip" hidden></div>`;
     const tooltip = wrap.querySelector(".line-tooltip");
     wrap.querySelectorAll(".line-point").forEach((point, index) => {
       const item = points[index];
       const show = () => {
         wrap.querySelectorAll(".line-point.active").forEach((active) => active.classList.remove("active"));
+        wrap.querySelectorAll(".line-value.active").forEach((active) => active.classList.remove("active"));
         point.classList.add("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.add("active");
         tooltip.innerHTML = `<strong>${fmt(item.value)} likes</strong><span>${esc(item.full)}</span>`;
         tooltip.hidden = false;
         const half = tooltip.offsetWidth / 2;
@@ -631,6 +641,7 @@
       const hide = () => {
         if (document.activeElement === point) return;
         point.classList.remove("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       };
       point.addEventListener("mouseenter", show);
@@ -638,6 +649,7 @@
       point.addEventListener("focus", show);
       point.addEventListener("blur", () => {
         point.classList.remove("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       });
       point.addEventListener("pointerdown", show);
@@ -1463,7 +1475,7 @@
   }
 
   // ============================================================ ANALYTICS
-  const an = { kind: "month", weekKey: null, monthKey: null, data: null, periodReq: 0, uid: null };
+  const an = { kind: "month", weekKey: null, monthKey: null, data: null, periodReq: 0, uidReq: 0, uid: null };
 
   async function loadAnalytics() {
     const data = await api("/api/analytics");
@@ -1622,17 +1634,34 @@
     hydrateNames($("anPeriodBody"));
   }
 
-  async function loadAnalyticsUid(uid, server, quiet) {
+  async function loadAnalyticsUid(uid, server, quiet, knownName) {
+    const requestId = ++an.uidReq;
+    // Show the card instantly with what the row already knows; the stats
+    // and chart fill in when the (now single-query) request lands, so a
+    // click never feels like a multi-second wait.
+    an.uid = { uid, server };
+    $("anUidCard").hidden = false;
+    $("anUidTitle").textContent = knownName || `UID ${uid}`;
+    $("anUidTitle").dataset.playerName = "";
+    $("anUidTitle").dataset.playerUid = uid;
+    $("anUidSub").textContent = `UID ${uid}${server ? ` · ${server}` : ""} · loading…`;
+    $("anUidStats").innerHTML = ["Today", "This week", "15 days", "This month", "All time"]
+      .map((label) => `<div class="stat-box"><p class="stat-label">${label}</p><p class="stat-value">…</p></div>`).join("");
+    $("anUidChart").innerHTML = `<p class="empty chart-empty">Loading history…</p>`;
     let data;
     try {
       const params = new URLSearchParams({ uid });
       if (server) params.set("server", server);
       data = await api(`/api/analytics/uid?${params}`);
     } catch (error) {
-      if (!quiet) throw error;
+      if (requestId === an.uidReq && !quiet) {
+        $("anUidSub").textContent = `UID ${uid}${server ? ` · ${server}` : ""}`;
+        $("anUidChart").innerHTML = `<p class="empty chart-empty">Could not load this player. Try again.</p>`;
+        throw error;
+      }
       return;
     }
-    if (currentView !== "analytics") return;
+    if (requestId !== an.uidReq || currentView !== "analytics") return;
     an.uid = { uid, server };
     $("anUidCard").hidden = false;
     $("anUidTitle").textContent = data.player || `UID ${uid}`;
@@ -1669,7 +1698,7 @@
   $("anUidBody").addEventListener("click", (event) => {
     const row = event.target.closest("[data-uid]");
     if (!row) return;
-    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server, false, row.querySelector("[data-player-name]")?.textContent?.trim()).catch((error) => {
       if (error.code !== 401) toast(error.message);
     });
   });
@@ -1678,7 +1707,7 @@
     const row = event.target.closest("[data-uid]");
     if (!row) return;
     event.preventDefault();
-    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server, false, row.querySelector("[data-player-name]")?.textContent?.trim()).catch((error) => {
       if (error.code !== 401) toast(error.message);
     });
   });

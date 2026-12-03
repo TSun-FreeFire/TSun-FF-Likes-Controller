@@ -517,8 +517,10 @@ footer{
 .line-axis-label{fill:var(--subtle);font-family:var(--font);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none}
 .line-area{pointer-events:none}
 .line-stroke{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.line-point{fill:var(--accent);stroke:#ffffff;stroke-width:2;cursor:crosshair;outline:none;transition:r var(--t-fast) var(--ease),stroke var(--t-fast) var(--ease)}
-.line-point:hover,.line-point.active,.line-point:focus-visible{r:5px;stroke:var(--text)}
+.line-point{fill:var(--accent);stroke:#ffffff;stroke-width:2;cursor:crosshair;outline:none;transition:r var(--t-fast) var(--ease),stroke var(--t-fast) var(--ease),stroke-width var(--t-fast) var(--ease)}
+.line-point:hover,.line-point.active,.line-point:focus-visible{r:6.5px;stroke:var(--text);stroke-width:3}
+.line-value{fill:var(--muted);font-family:var(--font);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none;transition:fill var(--t-fast) var(--ease)}
+.line-value.active{fill:var(--text);font-weight:800}
 .line-tooltip{
   position:absolute;z-index:5;max-width:calc(100% - 16px);padding:8px 11px;border:1px solid rgba(255,255,255,.7);
   border-radius:12px;background:rgba(255,255,255,.94);box-shadow:0 12px 28px rgba(146,110,160,.22);
