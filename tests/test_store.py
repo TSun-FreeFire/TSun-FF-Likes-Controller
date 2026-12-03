@@ -224,6 +224,17 @@ class TestJobLimits(unittest.TestCase):
         assert args == (2000.0,)
 
 
+class TestListJobs(unittest.TestCase):
+    def test_includes_latest_total_likes_per_job(self):
+        with patch.object(store, "query", return_value=[]) as q:
+            store.list_jobs()
+        sql = q.call_args[0][0]
+        assert "LEFT JOIN LATERAL" in sql
+        assert "last_likes_after" in sql
+        assert "last_likes_before" in sql
+        assert "h.ok = 1" in sql
+
+
 class TestAnalyticsUidWeeks(unittest.TestCase):
     def test_weeks_present_and_window_count(self):
         totals = {"player": "Hero", "today": 1, "week": 2, "period15": 3,

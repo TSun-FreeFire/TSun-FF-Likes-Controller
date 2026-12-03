@@ -657,8 +657,25 @@ def get_job(job_id):
 
 
 def list_jobs():
+    # Each job also carries the account's latest known total likes
+    # (last_likes_after, from the newest successful history entry for that
+    # UID — manual or scheduled), so the dashboard can show the live
+    # Before → After progress per job. It refreshes by itself after every
+    # successful run, because execute_like records history on each run.
     return query(
-        "SELECT * FROM tsun_controller.jobs ORDER BY enabled DESC, next_run ASC NULLS FIRST, id",
+        """SELECT j.*,
+                  latest.likes_before AS last_likes_before,
+                  latest.likes_after AS last_likes_after,
+                  latest.ts AS last_likes_at
+           FROM tsun_controller.jobs j
+           LEFT JOIN LATERAL (
+               SELECT h.likes_before, h.likes_after, h.ts
+               FROM tsun_controller.history h
+               WHERE h.uid = j.uid AND h.ok = 1 AND h.likes_after > 0
+               ORDER BY h.ts DESC, h.id DESC
+               LIMIT 1
+           ) latest ON TRUE
+           ORDER BY j.enabled DESC, j.next_run ASC NULLS FIRST, j.id""",
         fetch="all",
     )
 

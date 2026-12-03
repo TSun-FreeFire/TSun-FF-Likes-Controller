@@ -116,6 +116,69 @@ def run_job_now(job_id):
     return True, "started"
 
 
+_RUN_ALL_ACTIVE = False
+_RUN_ALL_LOCK = threading.Lock()
+
+
+def run_all_active():
+    """Whether a run-all pass is currently in progress."""
+    with _RUN_ALL_LOCK:
+        return _RUN_ALL_ACTIVE
+
+
+def _run_all_worker(jobs):
+    """Run the queued jobs one by one (never in parallel) and log a summary."""
+    global _RUN_ALL_ACTIVE
+    done, failed = 0, 0
+    try:
+        for job in jobs:
+            before = store.get_job(job["id"]) or {}
+            _execute_job(before, manual=True)
+            after = store.get_job(job["id"]) or {}
+            if after.get("last_ok") == 1 and after.get("last_run") != before.get("last_run"):
+                done += 1
+            else:
+                failed += 1
+    finally:
+        with _RUN_ALL_LOCK:
+            _RUN_ALL_ACTIVE = False
+        log_event(
+            f"run-all finished — {done} succeeded, {failed} failed/skipped",
+            "ok" if not failed else "warn",
+        )
+
+
+def run_all_jobs_now():
+    """Queue every active (enabled, not expired) job for an immediate run.
+
+    Jobs run sequentially in the background so a run-all never floods the
+    like pipeline. Returns (started_ids, skipped, error): ``error`` is a
+    string when the request itself was refused (run-all already in
+    progress, or no active jobs).
+    """
+    global _RUN_ALL_ACTIVE
+    with _RUN_ALL_LOCK:
+        if _RUN_ALL_ACTIVE:
+            return [], [], "a run-all is already in progress"
+        candidates = []
+        skipped = []
+        for job in store.list_jobs():
+            if not job.get("enabled"):
+                continue
+            if job.get("expires_at") and time.time() >= float(job["expires_at"]):
+                skipped.append({"id": job["id"], "reason": "job has expired"})
+            elif is_running(job["id"]):
+                skipped.append({"id": job["id"], "reason": "job is already running"})
+            else:
+                candidates.append(job)
+        if not candidates:
+            return [], skipped, "no active jobs to run"
+        _RUN_ALL_ACTIVE = True
+    threading.Thread(target=_run_all_worker, args=(candidates,), daemon=True).start()
+    log_event(f"run-all started — {len(candidates)} active job(s) queued")
+    return [job["id"] for job in candidates], skipped, None
+
+
 def _tick():
     for job_id in store.expire_jobs():
         log_event(f"job #{job_id} auto-disabled — expiry date reached", "warn")

@@ -210,7 +210,10 @@
         <h1>Cron jobs</h1>
         <p class="lede">Schedule automatic like sends — repeat every few minutes or daily at a fixed time.</p>
       </div>
-      <button class="btn primary" id="jobFormToggle" aria-expanded="false" aria-controls="jobForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New job</button>
+      <div class="head-actions">
+        <button class="btn" id="runAllJobs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span>Run all active</span></button>
+        <button class="btn primary" id="jobFormToggle" aria-expanded="false" aria-controls="jobForm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New job</button>
+      </div>
     </div>
 
     <form id="jobForm" class="card" hidden>

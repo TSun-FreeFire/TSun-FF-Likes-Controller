@@ -706,7 +706,7 @@
       ${avatarHtml(r.uid, r.player, `avatar sm ${r.ok ? "" : "grey"}`)}
       <span class="h-main">
         <span class="h-name" data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || `UID ${r.uid}`)}</span>
-        <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}</span>
+        <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}${r.ok && r.likes_after ? ` · ${fmt(r.likes_before)} → ${fmt(r.likes_after)} likes` : ""}</span>
       </span>
       <span class="h-likes ${r.given > 0 ? "pos" : r.ok ? "zero" : "neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</span>
     </li>`).join("");
@@ -1118,6 +1118,12 @@
     $("jobsEmpty").style.display = jobs.length ? "none" : "";
     $("jobsBadge").hidden = !data.stats || !data.stats.active;
     if (data.stats) $("jobsBadge").textContent = data.stats.active;
+    const runAllBtn = $("runAllJobs");
+    if (runAllBtn) {
+      runAllBtn.disabled = !!data.run_all;
+      const label = runAllBtn.querySelector("span");
+      if (label) label.textContent = data.run_all ? "Running all…" : "Run all active";
+    }
 
     const signature = JSON.stringify(jobs);
     if (!force && (signature === jobsSignature || $("jobList").contains(document.activeElement))) {
@@ -1138,6 +1144,12 @@
         ? (j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—")
         : '<span class="muted">—</span>';
       const runsHtml = `${fmt(j.runs_done)}${j.max_runs > 0 ? ` / ${fmt(j.max_runs)}` : ""}`;
+      const totalHtml = j.last_likes_after
+        ? `<span title="Last successful run: ${fmt(j.last_likes_before)} → ${fmt(j.last_likes_after)}">${fmt(j.last_likes_after)}</span>`
+        : '<span class="muted">—</span>';
+      const totalSub = j.last_likes_after
+        ? `<p class="stat-sub">${fmt(j.last_likes_before)} → ${fmt(j.last_likes_after)}</p>`
+        : '<p class="stat-sub">no runs yet</p>';
       const targetHtml = j.target_likes > 0 ? `<span class="badge info">${icon("heart")} stop @ ${fmt(j.target_likes)}</span>` : "";
       const expired = j.expires_at && (Date.now() / 1000) >= j.expires_at;
       const expiryHtml = j.expires_at ? `<span class="badge ${expired ? "warn" : "info"}">${icon("calendar")} ${expired ? "expired" : "expires"} ${fmtDay(j.expires_at)}</span>` : "";
@@ -1165,6 +1177,7 @@
         <div class="job-stats">
           <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
           <div class="job-stat"><p class="stat-label">Last</p><p class="stat-value">${lastHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Total likes</p><p class="stat-value">${totalHtml}</p>${totalSub}</div>
         </div>
         ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}
         <div class="job-actions">
@@ -1182,6 +1195,20 @@
     tickCountdowns();
     for (const id of expandedJobs) await loadJobLogs(id);
   }
+
+  $("runAllJobs").addEventListener("click", async () => {
+    const btn = $("runAllJobs");
+    if (btn.disabled) return;
+    if (!(await confirmBox("Run all active jobs?", "Every enabled cron job will run now, one by one. Paused and expired jobs are skipped.", "Run all"))) return;
+    btn.disabled = true;
+    try {
+      const data = await api("/api/jobs/run-all", { method: "POST" });
+      const skipped = (data.skipped || []).length;
+      toast(`Run all started — ${data.count} job(s) queued${skipped ? `, ${skipped} skipped` : ""}`);
+      await loadView("jobs", true);
+    } catch (err) { if (err.code !== 401) toast(err.message); }
+    finally { btn.disabled = false; }
+  });
 
   $("jobList").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
@@ -1352,7 +1379,7 @@
       <td><div class="td-player">${avatarHtml(r.uid, r.player, "avatar xs")}<span class="td-player-text"><b data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || "Unknown")}</b><div class="muted small">${esc(r.uid)}</div></span></div></td>
       <td><span class="srv-chip">${esc(r.server)}</span></td>
       <td class="td-num"><b class="${r.given > 0 ? "h-likes pos" : r.ok ? "h-likes zero" : "h-likes neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</b></td>
-      <td class="td-num muted">${fmt(r.likes_before)} → ${fmt(r.likes_after)}</td>
+      <td class="td-num muted">${fmt(r.likes_before)} → <b class="h-after">${fmt(r.likes_after)}</b></td>
       <td>${r.source === "job" ? `<span class="src-chip job">job${r.job_id ? " #" + r.job_id : ""}</span>` : '<span class="src-chip">manual</span>'}</td>
       <td><div class="td-actions">
         <button class="icon-btn" data-resend="${esc(r.uid)}|${esc(r.server)}" title="Send again" aria-label="Send again to ${esc(r.player || r.uid)}">${icon("refresh")}</button>
