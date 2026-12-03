@@ -56,7 +56,7 @@ LIKE_API_TIMEOUT = 45
 # More than this many likes from the external API means we do not use our accounts.
 LIKE_API_SKIP_THRESHOLD = 210
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.2.5"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side
@@ -299,7 +299,10 @@ def _bootstrap_once():
         store.init()
         _BOOTSTRAPPED = True
     start_token_worker()
-    job_engine.start_scheduler()
+    # Preview/staging deployments set DISABLE_SCHEDULER=1 so they can be
+    # browsed safely without ever firing scheduled jobs.
+    if os.getenv("DISABLE_SCHEDULER") != "1":
+        job_engine.start_scheduler()
 
 
 @app.before_request
@@ -1439,7 +1442,9 @@ def api_jobs():
         info = identities.get(str(job["uid"])) or {}
         job["avatar"] = info.get("avatar") or PLAYER_AVATAR_URL.format(uid=job["uid"])
         job["player"] = info.get("name") or job.get("name") or f"UID {job['uid']}"
-    return jsonify({"jobs": jobs_list, "running": sorted(running), "stats": store.job_stats()})
+    return jsonify({"jobs": jobs_list, "running": sorted(running),
+                    "run_all": job_engine.run_all_active(),
+                    "stats": store.job_stats()})
 
 
 @api.route("/player/<uid>")
@@ -1561,6 +1566,19 @@ def api_jobs_delete(job_id):
     return jsonify({"message": f"job {job_id} deleted"})
 
 
+@api.route("/jobs/run-all", methods=["POST"])
+def api_jobs_run_all():
+    started, skipped, error = job_engine.run_all_jobs_now()
+    if error:
+        return jsonify({"error": error, "skipped": skipped}), 409
+    return jsonify({
+        "message": f"run-all started — {len(started)} job(s) queued",
+        "started": started,
+        "count": len(started),
+        "skipped": skipped,
+    })
+
+
 @api.route("/jobs/<int:job_id>/run", methods=["POST"])
 def api_jobs_run(job_id):
     started, message = job_engine.run_job_now(job_id)
@@ -1667,5 +1685,6 @@ if __name__ == '__main__':
     store.init()
     print(f"🚀 Server started by TSun Studio V{APP_VERSION} on port {port}")
     start_token_worker()
-    job_engine.start_scheduler()
+    if os.getenv("DISABLE_SCHEDULER") != "1":
+        job_engine.start_scheduler()
     app.run(host='0.0.0.0', port=port, debug=False)

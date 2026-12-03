@@ -473,6 +473,7 @@ footer{
 .table tbody tr{transition:background var(--t-fast) var(--ease)}
 .table tbody tr:hover{background:rgba(255,255,255,.45)}
 .td-num{font-variant-numeric:tabular-nums}
+.h-after{color:var(--text);font-weight:700}
 .td-actions{display:flex;gap:6px;justify-content:flex-end}
 .th-actions{width:90px}
 .srv-chip{
@@ -516,8 +517,10 @@ footer{
 .line-axis-label{fill:var(--subtle);font-family:var(--font);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none}
 .line-area{pointer-events:none}
 .line-stroke{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.line-point{fill:var(--accent);stroke:#ffffff;stroke-width:2;cursor:crosshair;outline:none;transition:r var(--t-fast) var(--ease),stroke var(--t-fast) var(--ease)}
-.line-point:hover,.line-point.active,.line-point:focus-visible{r:5px;stroke:var(--text)}
+.line-point{fill:var(--accent);stroke:#ffffff;stroke-width:2;cursor:crosshair;outline:none;transition:r var(--t-fast) var(--ease),stroke var(--t-fast) var(--ease),stroke-width var(--t-fast) var(--ease)}
+.line-point:hover,.line-point.active,.line-point:focus-visible{r:6.5px;stroke:var(--text);stroke-width:3}
+.line-value{fill:var(--muted);font-family:var(--font);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none;transition:fill var(--t-fast) var(--ease)}
+.line-value.active{fill:var(--text);font-weight:800}
 .line-tooltip{
   position:absolute;z-index:5;max-width:calc(100% - 16px);padding:8px 11px;border:1px solid rgba(255,255,255,.7);
   border-radius:12px;background:rgba(255,255,255,.94);box-shadow:0 12px 28px rgba(146,110,160,.22);
@@ -555,8 +558,9 @@ footer{
 .job-sched{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
 .job-next{font-size:11.5px;color:var(--text);font-variant-numeric:tabular-nums;font-weight:700}
 .job-next.countdown{color:var(--accent)}
-.job-stats{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.job-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .job-stat{background:rgba(255,255,255,.45);border-radius:var(--r);padding:7px 9px}
+.job-stat .stat-sub{font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-stat .stat-label{font-size:10.5px;justify-content:flex-start}
 .job-stat .stat-value{font-size:14px}
 .job-actions{display:flex;gap:6px}

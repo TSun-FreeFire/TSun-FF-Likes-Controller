@@ -69,6 +69,8 @@ def record_history(uid, server, player=None, likes_before=0, likes_after=0,
              int(likes_after or 0), int(given or 0), 1 if ok else 0, source,
              job_id, ip, detail),
         )
+        with _LOCK:
+            _ANALYTICS_UID_CACHE.clear()
     except Exception as exc:
         print(f"record_history failed: {exc}")
 
@@ -468,7 +470,32 @@ def analytics_period(kind, key):
     }
 
 
+_ANALYTICS_UID_TTL = 20.0
+_ANALYTICS_UID_CACHE = {}
+
+
 def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
+    """Per-UID analytics with a short in-process cache.
+
+    The dashboard refetches this on every analytics view load and UID
+    click; each database round-trip is slow, so repeat views within the
+    TTL are served from memory. record_history clears the cache, so a
+    fresh run is visible immediately.
+    """
+    if now is not None:
+        return _analytics_uid_uncached(uid, server, months, days, weeks, now)
+    key = (str(uid), server or None, int(months), int(days), int(weeks))
+    with _LOCK:
+        hit = _ANALYTICS_UID_CACHE.get(key)
+        if hit and time.time() - hit[0] < _ANALYTICS_UID_TTL:
+            return hit[1]
+    result = _analytics_uid_uncached(uid, server, months, days, weeks)
+    with _LOCK:
+        _ANALYTICS_UID_CACHE[key] = (time.time(), result)
+    return result
+
+
+def _analytics_uid_uncached(uid, server=None, months=12, days=14, weeks=12, now=None):
     periods = _current_periods(now)
     starts = [periods[key][0].timestamp() for key in ("today", "week", "period15", "month")]
     clause = "uid = %s"
@@ -476,28 +503,8 @@ def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
     if server:
         clause += " AND server = %s"
         args.append(str(server))
-    totals = query(
-        f"""SELECT COUNT(*) FILTER (WHERE ok = 1) AS all_runs,
-                   COALESCE(SUM(given) FILTER (WHERE ok = 1), 0) AS all_likes,
-                   MIN(ts) FILTER (WHERE ok = 1) AS first_ts,
-                   MAX(ts) FILTER (WHERE ok = 1) AS last_ts,
-                   COALESCE((array_agg(player ORDER BY ts DESC, id DESC)
-                             FILTER (WHERE player IS NOT NULL))[1], '') AS player,
-                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today,
-                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS week,
-                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS period15,
-                   COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS month
-            FROM tsun_controller.history
-            WHERE {clause}""",
-        (starts[0], starts[1], starts[2], starts[3]) + tuple(args), fetch="one",
-    ) or {}
     month_start = _month_start((now or datetime.now(PK_TZ)).date())
     history_start = date(2026, 11, 1)
-    join_clause = "h.uid = %s"
-    join_args = [str(uid)]
-    if server:
-        join_clause += " AND h.server = %s"
-        join_args.append(str(server))
     month_count = (month_start.year - history_start.year) * 12 + month_start.month - history_start.month + 1
     windows = []
     for index in range(max(1, int(months), month_count)):
@@ -530,57 +537,74 @@ def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
             "key": start.date().strftime("%Y-%m-%d"), "label": start.strftime("%d %b"),
             "start_ts": start.timestamp(), "end_ts": (start + timedelta(days=1)).timestamp(),
         })
-    payload = query(
-        f"""WITH windows AS (
+    combined = query(
+        f"""WITH h AS (
+                SELECT ts, given, ok, player
+                FROM tsun_controller.history
+                WHERE {clause}
+            ), totals AS (
+                SELECT COUNT(*) FILTER (WHERE ok = 1) AS all_runs,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1), 0) AS all_likes,
+                       MIN(ts) FILTER (WHERE ok = 1) AS first_ts,
+                       MAX(ts) FILTER (WHERE ok = 1) AS last_ts,
+                       COALESCE((array_agg(player ORDER BY ts DESC)
+                                 FILTER (WHERE player IS NOT NULL))[1], '') AS player,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS week,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS period15,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS month
+                FROM h
+            ), mw AS (
                 SELECT * FROM jsonb_to_recordset(%s::jsonb)
                 AS w(key text, label text, start_ts double precision, end_ts double precision)
-            ), sums AS (
+            ), msums AS (
                 SELECT w.key, w.label, w.start_ts, w.end_ts,
-                       COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                       COUNT(h.ts) FILTER (WHERE h.ok = 1) AS runs,
                        COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
-                FROM windows w
-                LEFT JOIN tsun_controller.history h
-                    ON h.ts >= w.start_ts AND h.ts < w.end_ts AND {join_clause}
+                FROM mw w
+                LEFT JOIN h ON h.ts >= w.start_ts AND h.ts < w.end_ts
                 GROUP BY w.key, w.label, w.start_ts, w.end_ts
-            )
-            SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
-                             FROM sums s), '[]'::jsonb) AS months""",
-        (Json(windows),) + tuple(join_args), fetch="one",
-    ) or {}
-    weekly = query(
-        f"""WITH windows AS (
+            ), ww AS (
                 SELECT * FROM jsonb_to_recordset(%s::jsonb)
                 AS w(key text, label text, start_ts double precision, end_ts double precision)
-            ), sums AS (
+            ), wsums AS (
                 SELECT w.key, w.label, w.start_ts, w.end_ts,
-                       COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                       COUNT(h.ts) FILTER (WHERE h.ok = 1) AS runs,
                        COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
-                FROM windows w
-                LEFT JOIN tsun_controller.history h
-                    ON h.ts >= w.start_ts AND h.ts < w.end_ts AND {join_clause}
+                FROM ww w
+                LEFT JOIN h ON h.ts >= w.start_ts AND h.ts < w.end_ts
                 GROUP BY w.key, w.label, w.start_ts, w.end_ts
-            )
-            SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
-                             FROM sums s), '[]'::jsonb) AS weeks""",
-        (Json(week_windows),) + tuple(join_args), fetch="one",
-    ) or {}
-    daily = query(
-        f"""WITH windows AS (
+            ), dw AS (
                 SELECT * FROM jsonb_to_recordset(%s::jsonb)
                 AS w(key text, label text, start_ts double precision, end_ts double precision)
-            ), sums AS (
+            ), dsums AS (
                 SELECT w.key, w.label, w.start_ts, w.end_ts,
-                       COUNT(h.id) FILTER (WHERE h.ok = 1) AS runs,
+                       COUNT(h.ts) FILTER (WHERE h.ok = 1) AS runs,
                        COALESCE(SUM(h.given) FILTER (WHERE h.ok = 1), 0) AS likes
-                FROM windows w
-                LEFT JOIN tsun_controller.history h
-                    ON h.ts >= w.start_ts AND h.ts < w.end_ts AND {join_clause}
+                FROM dw w
+                LEFT JOIN h ON h.ts >= w.start_ts AND h.ts < w.end_ts
                 GROUP BY w.key, w.label, w.start_ts, w.end_ts
             )
-            SELECT COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
-                             FROM sums s), '[]'::jsonb) AS days""",
-        (Json(day_windows),) + tuple(join_args), fetch="one",
+            SELECT (SELECT jsonb_build_object(
+                        'all_runs', all_runs, 'all_likes', all_likes,
+                        'first_ts', first_ts, 'last_ts', last_ts, 'player', player,
+                        'today', today, 'week', week, 'period15', period15,
+                        'month', month)
+                    FROM totals) AS totals,
+                   COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                             FROM msums s), '[]'::jsonb) AS months,
+                   COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                             FROM wsums s), '[]'::jsonb) AS weeks,
+                   COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY start_ts)
+                             FROM dsums s), '[]'::jsonb) AS days""",
+        tuple(args) + (starts[0], starts[1], starts[2], starts[3])
+        + (Json(windows), Json(week_windows), Json(day_windows)),
+        fetch="one",
     ) or {}
+    totals = combined.get("totals") or {}
+    payload = {"months": combined.get("months") or []}
+    weekly = {"weeks": combined.get("weeks") or []}
+    daily = {"days": combined.get("days") or []}
     return {
         "uid": str(uid),
         "server": server or None,
@@ -620,6 +644,7 @@ def analytics_uid(uid, server=None, months=12, days=14, weeks=12, now=None):
     }
 
 
+
 def compute_next_run(kind, interval_minutes, daily_time, from_ts=None):
     base = time.time() if from_ts is None else from_ts
     if kind == "daily":
@@ -657,8 +682,25 @@ def get_job(job_id):
 
 
 def list_jobs():
+    # Each job also carries the account's latest known total likes
+    # (last_likes_after, from the newest successful history entry for that
+    # UID — manual or scheduled), so the dashboard can show the live
+    # Before → After progress per job. It refreshes by itself after every
+    # successful run, because execute_like records history on each run.
     return query(
-        "SELECT * FROM tsun_controller.jobs ORDER BY enabled DESC, next_run ASC NULLS FIRST, id",
+        """SELECT j.*,
+                  latest.likes_before AS last_likes_before,
+                  latest.likes_after AS last_likes_after,
+                  latest.ts AS last_likes_at
+           FROM tsun_controller.jobs j
+           LEFT JOIN LATERAL (
+               SELECT h.likes_before, h.likes_after, h.ts
+               FROM tsun_controller.history h
+               WHERE h.uid = j.uid AND h.ok = 1 AND h.likes_after > 0
+               ORDER BY h.ts DESC, h.id DESC
+               LIMIT 1
+           ) latest ON TRUE
+           ORDER BY j.enabled DESC, j.next_run ASC NULLS FIRST, j.id""",
         fetch="all",
     )
 

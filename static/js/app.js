@@ -121,8 +121,25 @@
   }
 
   async function copy(text, msg) {
-    try { await navigator.clipboard.writeText(text); toast(msg || "Copied"); }
-    catch { toast("Couldn't copy"); }
+    // Clipboard API first; on non-secure pages (or when it is denied)
+    // fall back to the legacy textarea copy — never a prompt popup.
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(msg || "Copied");
+      return;
+    } catch { /* fall through to the legacy copy */ }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      toast(ok ? (msg || "Copied") : "Couldn't copy");
+    } catch { toast("Couldn't copy"); }
   }
 
   const confirmState = { resolver: null };
@@ -579,7 +596,7 @@
     if (width < 120) return;
     const compact = wrap.classList.contains("compact");
     const height = compact ? 176 : 214;
-    const left = 42, right = 12, top = 16, bottom = height - 30;
+    const left = 42, right = 12, top = 30, bottom = height - 30;
     const plotWidth = width - left - right, plotHeight = bottom - top;
     const peak = Math.max(1, ...state.items.map((item) => item.value));
     const roughMax = peak * 1.1;
@@ -607,20 +624,30 @@
       return `<text class="line-axis-label" x="${point.x.toFixed(2)}" y="${height - 8}" text-anchor="${anchor}">${esc(point.label)}</text>`;
     }).join("");
     const circles = points.map((point) => `<circle class="line-point" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="4" tabindex="0" role="img" aria-label="${esc(point.full)}: ${fmt(point.value)} likes"></circle>`).join("");
+    // Value labels are always visible (no hover needed). On dense charts
+    // only the x-label subset is labelled, to keep them readable.
+    const valueIndexes = points.length <= 16 ? new Set(points.map((_, i) => i)) : labelIndexes;
+    const values = points.map((point, index) => {
+      if (!valueIndexes.has(index)) return "";
+      const anchor = index === 0 ? "start" : index === points.length - 1 ? "end" : "middle";
+      return `<text class="line-value" data-vi="${index}" x="${point.x.toFixed(2)}" y="${(point.y - 10).toFixed(2)}" text-anchor="${anchor}">${fmt(point.value)}</text>`;
+    }).join("");
     wrap.innerHTML = `<svg class="line-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(state.title)}">
       <title>${esc(state.title)}</title>
       <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="var(--accent)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--accent)" stop-opacity=".04"></stop></linearGradient></defs>
       ${yLabels}${xLabels}
       <path class="line-area" d="${area}" fill="url(#${gradientId})"></path>
       <path class="line-stroke" d="${line}"></path>
-      ${circles}
+      ${circles}${values}
     </svg><div class="line-tooltip" role="tooltip" hidden></div>`;
     const tooltip = wrap.querySelector(".line-tooltip");
     wrap.querySelectorAll(".line-point").forEach((point, index) => {
       const item = points[index];
       const show = () => {
         wrap.querySelectorAll(".line-point.active").forEach((active) => active.classList.remove("active"));
+        wrap.querySelectorAll(".line-value.active").forEach((active) => active.classList.remove("active"));
         point.classList.add("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.add("active");
         tooltip.innerHTML = `<strong>${fmt(item.value)} likes</strong><span>${esc(item.full)}</span>`;
         tooltip.hidden = false;
         const half = tooltip.offsetWidth / 2;
@@ -631,6 +658,7 @@
       const hide = () => {
         if (document.activeElement === point) return;
         point.classList.remove("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       };
       point.addEventListener("mouseenter", show);
@@ -638,6 +666,7 @@
       point.addEventListener("focus", show);
       point.addEventListener("blur", () => {
         point.classList.remove("active");
+        wrap.querySelector(`.line-value[data-vi="${index}"]`)?.classList.remove("active");
         tooltip.hidden = true;
       });
       point.addEventListener("pointerdown", show);
@@ -706,7 +735,7 @@
       ${avatarHtml(r.uid, r.player, `avatar sm ${r.ok ? "" : "grey"}`)}
       <span class="h-main">
         <span class="h-name" data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || `UID ${r.uid}`)}</span>
-        <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}</span>
+        <span class="h-sub">${esc(r.uid)} · ${esc(r.server)} · ${timeAgo(r.ts)}${r.source === "job" ? " · job" : ""}${r.ok && r.likes_after ? ` · ${fmt(r.likes_before)} → ${fmt(r.likes_after)} likes` : ""}</span>
       </span>
       <span class="h-likes ${r.given > 0 ? "pos" : r.ok ? "zero" : "neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</span>
     </li>`).join("");
@@ -1118,6 +1147,12 @@
     $("jobsEmpty").style.display = jobs.length ? "none" : "";
     $("jobsBadge").hidden = !data.stats || !data.stats.active;
     if (data.stats) $("jobsBadge").textContent = data.stats.active;
+    const runAllBtn = $("runAllJobs");
+    if (runAllBtn) {
+      runAllBtn.disabled = !!data.run_all;
+      const label = runAllBtn.querySelector("span");
+      if (label) label.textContent = data.run_all ? "Running all…" : "Run all active";
+    }
 
     const signature = JSON.stringify(jobs);
     if (!force && (signature === jobsSignature || $("jobList").contains(document.activeElement))) {
@@ -1138,6 +1173,12 @@
         ? (j.last_ok === 1 ? `<b class="h-likes pos">+${fmt(j.last_given)}</b>` : j.last_ok === 0 ? '<b class="h-likes neg">failed</b>' : "—")
         : '<span class="muted">—</span>';
       const runsHtml = `${fmt(j.runs_done)}${j.max_runs > 0 ? ` / ${fmt(j.max_runs)}` : ""}`;
+      const totalHtml = j.last_likes_after
+        ? `<span title="Last successful run: ${fmt(j.last_likes_before)} → ${fmt(j.last_likes_after)}">${fmt(j.last_likes_after)}</span>`
+        : '<span class="muted">—</span>';
+      const totalSub = j.last_likes_after
+        ? `<p class="stat-sub">${fmt(j.last_likes_before)} → ${fmt(j.last_likes_after)}</p>`
+        : '<p class="stat-sub">no runs yet</p>';
       const targetHtml = j.target_likes > 0 ? `<span class="badge info">${icon("heart")} stop @ ${fmt(j.target_likes)}</span>` : "";
       const expired = j.expires_at && (Date.now() / 1000) >= j.expires_at;
       const expiryHtml = j.expires_at ? `<span class="badge ${expired ? "warn" : "info"}">${icon("calendar")} ${expired ? "expired" : "expires"} ${fmtDay(j.expires_at)}</span>` : "";
@@ -1165,6 +1206,7 @@
         <div class="job-stats">
           <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
           <div class="job-stat"><p class="stat-label">Last</p><p class="stat-value">${lastHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Total likes</p><p class="stat-value">${totalHtml}</p>${totalSub}</div>
         </div>
         ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}
         <div class="job-actions">
@@ -1182,6 +1224,20 @@
     tickCountdowns();
     for (const id of expandedJobs) await loadJobLogs(id);
   }
+
+  $("runAllJobs").addEventListener("click", async () => {
+    const btn = $("runAllJobs");
+    if (btn.disabled) return;
+    if (!(await confirmBox("Run all active jobs?", "Every enabled cron job will run now, one by one. Paused and expired jobs are skipped.", "Run all"))) return;
+    btn.disabled = true;
+    try {
+      const data = await api("/api/jobs/run-all", { method: "POST" });
+      const skipped = (data.skipped || []).length;
+      toast(`Run all started — ${data.count} job(s) queued${skipped ? `, ${skipped} skipped` : ""}`);
+      await loadView("jobs", true);
+    } catch (err) { if (err.code !== 401) toast(err.message); }
+    finally { btn.disabled = false; }
+  });
 
   $("jobList").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
@@ -1352,7 +1408,7 @@
       <td><div class="td-player">${avatarHtml(r.uid, r.player, "avatar xs")}<span class="td-player-text"><b data-player-name data-player-uid="${esc(r.uid)}">${esc(r.player || "Unknown")}</b><div class="muted small">${esc(r.uid)}</div></span></div></td>
       <td><span class="srv-chip">${esc(r.server)}</span></td>
       <td class="td-num"><b class="${r.given > 0 ? "h-likes pos" : r.ok ? "h-likes zero" : "h-likes neg"}">${r.ok ? (r.given > 0 ? `+${fmt(r.given)}` : "0") : "Failed"}</b></td>
-      <td class="td-num muted">${fmt(r.likes_before)} → ${fmt(r.likes_after)}</td>
+      <td class="td-num muted">${fmt(r.likes_before)} → <b class="h-after">${fmt(r.likes_after)}</b></td>
       <td>${r.source === "job" ? `<span class="src-chip job">job${r.job_id ? " #" + r.job_id : ""}</span>` : '<span class="src-chip">manual</span>'}</td>
       <td><div class="td-actions">
         <button class="icon-btn" data-resend="${esc(r.uid)}|${esc(r.server)}" title="Send again" aria-label="Send again to ${esc(r.player || r.uid)}">${icon("refresh")}</button>
@@ -1436,7 +1492,7 @@
   }
 
   // ============================================================ ANALYTICS
-  const an = { kind: "month", weekKey: null, monthKey: null, data: null, periodReq: 0, uid: null };
+  const an = { kind: "month", weekKey: null, monthKey: null, data: null, periodReq: 0, uidReq: 0, uid: null };
 
   async function loadAnalytics() {
     const data = await api("/api/analytics");
@@ -1595,17 +1651,34 @@
     hydrateNames($("anPeriodBody"));
   }
 
-  async function loadAnalyticsUid(uid, server, quiet) {
+  async function loadAnalyticsUid(uid, server, quiet, knownName) {
+    const requestId = ++an.uidReq;
+    // Show the card instantly with what the row already knows; the stats
+    // and chart fill in when the (now single-query) request lands, so a
+    // click never feels like a multi-second wait.
+    an.uid = { uid, server };
+    $("anUidCard").hidden = false;
+    $("anUidTitle").textContent = knownName || `UID ${uid}`;
+    $("anUidTitle").dataset.playerName = "";
+    $("anUidTitle").dataset.playerUid = uid;
+    $("anUidSub").textContent = `UID ${uid}${server ? ` · ${server}` : ""} · loading…`;
+    $("anUidStats").innerHTML = ["Today", "This week", "15 days", "This month", "All time"]
+      .map((label) => `<div class="stat-box"><p class="stat-label">${label}</p><p class="stat-value">…</p></div>`).join("");
+    $("anUidChart").innerHTML = `<p class="empty chart-empty">Loading history…</p>`;
     let data;
     try {
       const params = new URLSearchParams({ uid });
       if (server) params.set("server", server);
       data = await api(`/api/analytics/uid?${params}`);
     } catch (error) {
-      if (!quiet) throw error;
+      if (requestId === an.uidReq && !quiet) {
+        $("anUidSub").textContent = `UID ${uid}${server ? ` · ${server}` : ""}`;
+        $("anUidChart").innerHTML = `<p class="empty chart-empty">Could not load this player. Try again.</p>`;
+        throw error;
+      }
       return;
     }
-    if (currentView !== "analytics") return;
+    if (requestId !== an.uidReq || currentView !== "analytics") return;
     an.uid = { uid, server };
     $("anUidCard").hidden = false;
     $("anUidTitle").textContent = data.player || `UID ${uid}`;
@@ -1642,7 +1715,7 @@
   $("anUidBody").addEventListener("click", (event) => {
     const row = event.target.closest("[data-uid]");
     if (!row) return;
-    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server, false, row.querySelector("[data-player-name]")?.textContent?.trim()).catch((error) => {
       if (error.code !== 401) toast(error.message);
     });
   });
@@ -1651,7 +1724,7 @@
     const row = event.target.closest("[data-uid]");
     if (!row) return;
     event.preventDefault();
-    loadAnalyticsUid(row.dataset.uid, row.dataset.server).catch((error) => {
+    loadAnalyticsUid(row.dataset.uid, row.dataset.server, false, row.querySelector("[data-player-name]")?.textContent?.trim()).catch((error) => {
       if (error.code !== 401) toast(error.message);
     });
   });
@@ -1664,12 +1737,7 @@
       if (error.code !== 401) toast(error.message);
       return;
     }
-    try {
-      await navigator.clipboard.writeText(share.url);
-      toast("Share link copied");
-    } catch {
-      window.prompt("Copy this share link", share.url);
-    }
+    await copy(share.url, "Share link copied");
   });
   $("anUidClose").addEventListener("click", () => {
     an.uid = null;
