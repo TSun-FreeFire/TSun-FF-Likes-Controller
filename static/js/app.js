@@ -338,7 +338,7 @@
   // the exact list the loader is about to fill instead of a full overlay.
   const SKELETON_INLINE = {
     send: () => { $("sendRecent").innerHTML = sklFeedRows(4, "li"); $("sendRecentEmpty").style.display = "none"; },
-    history: () => { $("historyBody").innerHTML = Array.from({ length: 8 }, () => `<tr data-skl><td colspan="7"><div class="skl skl-line" style="width:100%"></div></td></tr>`).join(""); $("historyEmpty").style.display = "none"; },
+    history: () => { $("historyBody").innerHTML = Array.from({ length: 8 }, () => `<tr data-skl><td colspan="7"><div class="skl skl-line" style="width:100%"></div></td></tr>`).join(""); $("historyEmpty").style.display = "none"; $("histTopBody").innerHTML = Array.from({ length: 5 }, () => `<tr data-skl><td colspan="6"><div class="skl skl-line" style="width:100%"></div></td></tr>`).join(""); $("histTopEmpty").style.display = "none"; },
     logs: () => { $("logList").innerHTML = Array.from({ length: 8 }, (_, i) => `<li data-skl><div class="skl skl-line" style="width:${55 + (i % 4) * 11}%"></div></li>`).join(""); $("logsEmpty").style.display = "none"; },
   };
   function showSkeleton(view) {
@@ -1497,6 +1497,25 @@
       ? `page ${hist.page} / ${pages} · ${fmt(hist.total)} records` : "0 records";
     $("histPrev").disabled = hist.page <= 1;
     $("histNext").disabled = hist.page >= pages;
+    renderHistTop();
+  }
+
+  // Top 10 accounts (all time, with today's summed total per account).
+  // Independent of the history filters; a stats failure never breaks History.
+  async function renderHistTop() {
+    let stats;
+    try { stats = await api("/api/stats"); } catch (error) { return; }
+    const players = (stats.top_players || []).slice(0, 10);
+    $("histTopEmpty").style.display = players.length ? "none" : "";
+    $("histTopBody").innerHTML = players.map((p, i) => `<tr>
+      <td class="td-num muted">${i + 1}</td>
+      <td><div class="td-player">${avatarHtml(p.uid, p.player, "avatar xs")}<span class="td-player-text"><b data-player-name data-player-uid="${esc(p.uid)}">${esc(p.player || "Unknown")}</b><div class="muted small">${esc(p.uid)}</div></span></div></td>
+      <td><span class="srv-chip">${esc(p.server)}</span></td>
+      <td class="td-num"><b class="h-likes pos">+${fmt(p.today_likes || 0)}</b></td>
+      <td class="td-num"><b class="h-likes pos">+${fmt(p.likes)}</b></td>
+      <td class="td-num">${fmt(p.runs)}</td>
+    </tr>`).join("");
+    hydrateNames($("histTopBody"));
   }
 
   $("historyBody").addEventListener("click", async (e) => {
@@ -1659,10 +1678,13 @@
 
   function renderAnalyticsUids(rows) {
     const term = $("anSearch").value.trim().toLowerCase();
+    // Default view: the Top 10 accounts (rows arrive sorted by all-time
+    // likes, biggest first). Searching searches every account, not just
+    // the top 10, so any UID can still be found.
     const filtered = term ? rows.filter((r) =>
       r.uid.includes(term)
       || (r.player || "").toLowerCase().includes(term)
-      || (r.server || "").toLowerCase().includes(term)) : rows;
+      || (r.server || "").toLowerCase().includes(term)) : rows.slice(0, 10);
     $("anUidEmpty").textContent = rows.length ? "No UID matches your search." : "No likes recorded yet.";
     $("anUidEmpty").style.display = filtered.length ? "none" : "";
     $("anUidBody").innerHTML = filtered.map((r) => `<tr class="an-row" data-uid="${esc(r.uid)}" data-server="${esc(r.server)}" tabindex="0" role="button" title="View ${esc(r.player || r.uid)} history">
@@ -1678,7 +1700,7 @@
     hydrateNames($("anUidBody"));
     const sum = (key) => filtered.reduce((total, row) => total + Number(row[key] || 0), 0);
     $("anUidTotals").innerHTML = filtered.length ? `<tr class="an-totals">
-      <td colspan="3">${term ? "Matching" : "All UIDs"} · ${fmt(filtered.length)}</td>
+      <td colspan="3">${term ? "Matching" : (rows.length > 10 ? "Top 10 UIDs" : "All UIDs")} · ${fmt(filtered.length)}</td>
       <td class="td-num">${fmt(sum("today"))}</td>
       <td class="td-num">${fmt(sum("week"))}</td>
       <td class="td-num">${fmt(sum("period15"))}</td>

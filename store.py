@@ -154,9 +154,10 @@ def history_stats():
             ), players AS (
                 SELECT uid, server,
                        COALESCE((array_agg(player ORDER BY ts DESC, id DESC))[1], '?') AS player,
-                       COUNT(*) AS runs, COALESCE(SUM(given), 0) AS likes
+                       COUNT(*) AS runs, COALESCE(SUM(given), 0) AS likes,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today_likes
                 FROM tsun_controller.history GROUP BY uid, server
-                ORDER BY likes DESC, uid, server LIMIT 5
+                ORDER BY likes DESC, uid, server LIMIT 10
             )
             SELECT jsonb_build_object(
                 'total', totals.total, 'total_likes', totals.total_likes,
@@ -171,7 +172,7 @@ def history_stats():
                 'last', (SELECT to_jsonb(h) FROM tsun_controller.history h
                          ORDER BY ts DESC, id DESC LIMIT 1)
             ) AS stats FROM totals""",
-        (midnight.timestamp(), week_ago, Json(windows)), fetch="one",
+        (midnight.timestamp(), week_ago, Json(windows), midnight.timestamp()), fetch="one",
     )
     return result["stats"]
 

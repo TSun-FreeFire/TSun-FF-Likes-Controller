@@ -124,7 +124,7 @@
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Top players</h2></div>
+        <div class="card-head"><h2>Top 10 accounts</h2></div>
         <ul class="feed scroll-y feed-scroll" id="topPlayers"></ul>
         <p class="empty" id="topEmpty">No data yet.</p>
       </div>
@@ -333,6 +333,17 @@
     </div>
 
     <div class="card">
+      <div class="card-head"><div><h2>Top 10 accounts</h2><p class="card-description">Most likes received, all time — with today's total per account.</p></div></div>
+      <div class="table-wrap">
+        <table class="table" id="histTopTable">
+          <thead><tr><th>#</th><th>Player</th><th>Server</th><th>Today</th><th>Total likes</th><th>Runs</th></tr></thead>
+          <tbody id="histTopBody"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="histTopEmpty">No data yet.</p>
+    </div>
+
+    <div class="card">
       <div class="table-wrap scroll-y history-scroll">
         <table class="table" id="historyTable">
           <thead><tr>
@@ -393,7 +404,7 @@
 
     <div class="card">
       <div class="card-head">
-        <div><h2>UID breakdown</h2><p class="card-description">Likes sent per UID for each current calendar period.</p></div>
+        <div><h2>Top 10 accounts</h2><p class="card-description">Top 10 UIDs by all-time likes, per current calendar period. Search to find any other UID.</p></div>
         <div class="head-actions">
           <div class="input-wrap small an-search"><input id="anSearch" type="search" placeholder="Search UID or player…" aria-label="Search UID breakdown"></div>
         </div>

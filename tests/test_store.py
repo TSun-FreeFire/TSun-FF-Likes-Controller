@@ -153,6 +153,10 @@ class TestHistoryStats(unittest.TestCase):
         pkt_midnight = datetime.now(store.PK_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         assert abs(midnight - pkt_midnight) < 5
         assert abs(week_ago - (pkt_midnight - 7 * 86400)) < 5
+        # Top accounts: top 10 (not 5), each with its summed today likes.
+        assert "LIMIT 10" in sql
+        assert "today_likes" in sql
+        assert abs(q.call_args[0][1][3] - pkt_midnight) < 5
 
 
 class TestCreateJob(unittest.TestCase):
