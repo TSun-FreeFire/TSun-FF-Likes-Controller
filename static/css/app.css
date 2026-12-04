@@ -279,6 +279,9 @@ footer{
   flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;
   font-size:16px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;
 }
+/* one outline only: the wrap draws the focus ring — the input inside it
+   must not draw a second one (the global :focus-visible rule did both) */
+.input-wrap input:focus-visible{box-shadow:none;border-radius:0}
 #uid{font-size:18px;font-family:var(--mono);letter-spacing:.02em}
 .input-wrap input::placeholder{color:var(--subtle);font-weight:500}
 .input-wrap.small{height:38px}
