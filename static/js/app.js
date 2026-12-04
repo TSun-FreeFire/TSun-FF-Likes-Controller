@@ -1280,7 +1280,7 @@
         <div class="job-sched">Next: ${nextHtml}</div>
         <div class="job-stats">
           <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
-          <div class="job-stat"><p class="stat-label">Last</p><p class="stat-value">${lastHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Today</p><p class="stat-value"><b class="h-likes pos">+${fmt(j.today_likes || 0)}</b></p><p class="stat-sub">${j.last_run ? `last run ${lastHtml}` : "no runs yet"}</p></div>
           <div class="job-stat"><p class="stat-label">Total likes</p><p class="stat-value">${totalHtml}</p>${totalSub}</div>
         </div>
         ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}

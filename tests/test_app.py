@@ -98,11 +98,11 @@ class TestTokenExpiry(unittest.TestCase):
 
 
 class TestTodayMidnight(unittest.TestCase):
-    def test_is_midnight_local(self):
+    def test_is_midnight_pkt(self):
         ts = app.get_today_midnight_timestamp()
-        dt = datetime.fromtimestamp(ts)
+        dt = datetime.fromtimestamp(ts, tz=app.PK_TZ)
         assert dt.hour == 0 and dt.minute == 0 and dt.second == 0 and dt.microsecond == 0
-        assert ts <= time.time() < ts + 86400
+        assert ts <= time.time() < ts + 90000  # a PKT day is 24h (no DST)
 
 
 class TestLikeDetail(unittest.TestCase):

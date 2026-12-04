@@ -29,6 +29,12 @@ from dotenv import load_dotenv
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import store
+try:
+    from zoneinfo import ZoneInfo
+    PK_TZ = ZoneInfo("Asia/Karachi")
+except Exception:  # pragma: no cover - very old Python
+    from datetime import timezone as _tz, timedelta as _td
+    PK_TZ = _tz(_td(hours=5), "PKT")
 import jobs as job_engine
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -56,7 +62,7 @@ LIKE_API_TIMEOUT = 45
 # More than this many likes from the external API means we do not use our accounts.
 LIKE_API_SKIP_THRESHOLD = 210
 
-APP_VERSION = "3.2.5"
+APP_VERSION = "3.3.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side
@@ -441,8 +447,9 @@ tracker = defaultdict(lambda: [0, time.time()])
 liked_cache = defaultdict(set)
 
 def get_today_midnight_timestamp():
-    now = datetime.now()
-    midnight = datetime(now.year, now.month, now.day)
+    # PKT midnight (the day resets at 12:00 AM Pakistan time, not UTC).
+    now = datetime.now(PK_TZ)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight.timestamp()
 
 def load_accounts(server_name):
