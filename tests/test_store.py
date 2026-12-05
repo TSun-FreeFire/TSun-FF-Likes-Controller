@@ -106,7 +106,9 @@ class TestQueryHistory(unittest.TestCase):
         assert args[:2] == ("%abc%", "%abc%")
         assert args[2] == "PK"
         assert args[3] == "job"
-        assert abs(args[4] - (now - 2 * 86400)) < 5
+        pkt_today = datetime.now(store.PK_TZ).date()
+        expected_start = store._day_start(pkt_today - timedelta(days=1)).timestamp()
+        assert abs(args[4] - expected_start) < 5
         assert args[-2:] == (10, 5)
         assert fetch == "one"
 
@@ -135,7 +137,7 @@ class TestDeleteHistory(unittest.TestCase):
 
 
 class TestHistoryStats(unittest.TestCase):
-    def test_returns_dict_and_uses_local_midnight(self):
+    def test_returns_dict_and_uses_pkt_midnight(self):
         inner = {
             "total": 3, "total_likes": 10, "today_runs": 1, "today_likes": 4,
             "success_runs": 2, "failed_runs": 1,
@@ -148,8 +150,13 @@ class TestHistoryStats(unittest.TestCase):
         assert "period.midnight" in sql
         assert "week_ago" in sql
         midnight, week_ago = q.call_args[0][1][:2]
-        assert abs(midnight - datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()) < 5
-        assert abs(week_ago - (time.time() - 7 * 86400)) < 5
+        pkt_midnight = datetime.now(store.PK_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        assert abs(midnight - pkt_midnight) < 5
+        assert abs(week_ago - (pkt_midnight - 7 * 86400)) < 5
+        # Top accounts: top 10 (not 5), each with its summed today likes.
+        assert "LIMIT 10" in sql
+        assert "today_likes" in sql
+        assert abs(q.call_args[0][1][3] - pkt_midnight) < 5
 
 
 class TestCreateJob(unittest.TestCase):
@@ -233,6 +240,10 @@ class TestListJobs(unittest.TestCase):
         assert "last_likes_after" in sql
         assert "last_likes_before" in sql
         assert "h.ok = 1" in sql
+        assert "today_likes" in sql
+        args = q.call_args[0][1]
+        pkt_midnight = datetime.now(store.PK_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        assert abs(args[0] - pkt_midnight) < 5
 
 
 def _json_windows(params):

@@ -1,5 +1,5 @@
 /* TSun Controller service worker: caches the shell assets, never the data. */
-const VERSION = "tsun-v10";
+const VERSION = "tsun-v12";
 const OFFLINE_URL = "/pwa/offline.html";
 const PRECACHE = [
   OFFLINE_URL,

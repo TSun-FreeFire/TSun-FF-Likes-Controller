@@ -298,12 +298,86 @@
     $(`view-${view}`).setAttribute("aria-busy", String(loading));
   }
 
+  // ------------------------------------------------------------ skeletons
+  // First-load placeholders that mirror each view's real layout, so the
+  // page never sits blank/empty while Supabase data is on its way. Shown
+  // only until a view's first successful load; quiet refreshes keep the
+  // existing "Refreshing…" notice instead.
+  const sklLine = (w, extra = "") => `<div class="skl skl-line" style="width:${w}%${extra}"></div>`;
+  const sklFeedRows = (n, tag = "div") => Array.from({ length: n }, () => `
+    <${tag} class="skl-row" data-skl><div class="skl skl-avatar"></div>
+      <div class="skl-grow">${sklLine(45)}${sklLine(70)}</div>
+      <div class="skl skl-line" style="width:52px"></div>
+    </${tag}>`).join("");
+  const sklStatCards = (n) => `<div class="stat-grid">${Array.from({ length: n }, () => `
+    <div class="stat-card">${sklLine(45)}<div class="skl skl-num"></div>${sklLine(65)}</div>`).join("")}
+    </div>`;
+  const sklChartCard = (h = 188) => `<div class="card">${sklLine(30)}<div class="skl skl-chart" style="height:${h}px"></div></div>`;
+  const sklTableCard = (rows) => `<div class="card">${sklLine(25)}${sklFeedRows(rows)}</div>`;
+  const SKELETONS = {
+    dashboard: () => `${sklStatCards(4)}
+      <div class="grid-2">${sklChartCard()}${sklTableCard(4)}</div>
+      <div class="grid-2"><div class="card">${sklLine(30)}${sklFeedRows(4)}</div><div class="card">${sklLine(30)}${sklFeedRows(4)}</div></div>`,
+    jobs: () => `<div class="job-list">${Array.from({ length: 6 }, () => `
+      <div class="job-card">${sklLine(55)}${sklLine(75, ";margin-top:8px")}
+        <div class="job-stats" style="margin-top:14px">
+          <div class="skl" style="height:44px"></div><div class="skl" style="height:44px"></div><div class="skl" style="height:44px"></div>
+        </div>${sklLine(60, ";margin-top:14px")}</div>`).join("")}
+      </div>`,
+    analytics: () => `${sklStatCards(5)}
+      ${sklTableCard(6)}
+      <div class="grid-2">${sklChartCard(150)}${sklChartCard(150)}</div>`,
+    accounts: () => `<div class="card">${sklLine(30)}<div class="skl skl-meter"></div>${sklLine(55)}</div>
+      <div class="account-grid">${Array.from({ length: 4 }, () => `
+        <div class="account-card">${sklLine(50)}${sklLine(70, ";margin-top:8px")}
+          <div class="skl skl-meter"></div>${sklLine(45)}</div>`).join("")}
+      </div>`,
+    settings: () => `<div class="card">${sklLine(20)}${sklFeedRows(3)}</div><div class="card">${sklLine(20)}${sklFeedRows(2)}</div>`,
+  };
+  // Views whose form/static shell is useful instantly get inline rows in
+  // the exact list the loader is about to fill instead of a full overlay.
+  const SKELETON_INLINE = {
+    send: () => { $("sendRecent").innerHTML = sklFeedRows(4, "li"); $("sendRecentEmpty").style.display = "none"; },
+    history: () => { $("historyBody").innerHTML = Array.from({ length: 8 }, () => `<tr data-skl><td colspan="7"><div class="skl skl-line" style="width:100%"></div></td></tr>`).join(""); $("historyEmpty").style.display = "none"; $("histTopBody").innerHTML = Array.from({ length: 5 }, () => `<tr data-skl><td colspan="6"><div class="skl skl-line" style="width:100%"></div></td></tr>`).join(""); $("histTopEmpty").style.display = "none"; },
+    logs: () => { $("logList").innerHTML = Array.from({ length: 8 }, (_, i) => `<li data-skl><div class="skl skl-line" style="width:${55 + (i % 4) * 11}%"></div></li>`).join(""); $("logsEmpty").style.display = "none"; },
+  };
+  function showSkeleton(view) {
+    const section = $(`view-${view}`);
+    if (!section || section.querySelector(".skl-view")) return;
+    if (SKELETONS[view]) {
+      const node = document.createElement("div");
+      node.className = "skl-view";
+      node.setAttribute("aria-hidden", "true");
+      node.innerHTML = SKELETONS[view]();
+      const head = section.querySelector(".view-head");
+      if (head) head.after(node); else section.prepend(node);
+      section.classList.add("skl-active");
+    } else if (SKELETON_INLINE[view]) {
+      SKELETON_INLINE[view]();
+    }
+  }
+  function hideSkeleton(view, failed = false) {
+    const section = $(`view-${view}`);
+    if (!section) return;
+    section.querySelector(".skl-view")?.remove();
+    section.classList.remove("skl-active");
+    section.querySelectorAll("[data-skl]").forEach((node) => node.remove());
+    // Inline skeletons hid the "empty" note; bring it back only when the
+    // load failed — on success the renderer already set it correctly.
+    if (failed) {
+      const empty = { send: "sendRecentEmpty", history: "historyEmpty", logs: "logsEmpty" }[view];
+      if (empty && $(empty)) $(empty).style.display = "";
+    }
+  }
+
   async function loadView(view = currentView, force = false) {
     if (loadingViews.has(view)) { if (force) queuedViews.add(view); return; }
     if (view === "logs" && !logsAuto) return;
     const loaders = { dashboard: loadDashboard, send: loadSendRecent, jobs: () => loadJobs(force), history: loadHistory, analytics: loadAnalytics, accounts: loadAccounts, logs: loadLogs, settings: loadSettings };
     loadingViews.add(view);
     viewErrors.delete(view);
+    const firstLoad = !loadedViews.has(view);
+    if (firstLoad) showSkeleton(view);
     showViewState(view);
     try {
       await loaders[view]();
@@ -312,6 +386,7 @@
     } catch (error) {
       if (error.code !== 401) viewErrors.set(view, error.message || "Could not connect. Check your connection and retry.");
     } finally {
+      if (firstLoad) hideSkeleton(view, viewErrors.has(view));
       loadingViews.delete(view);
       showViewState(view);
       if (queuedViews.delete(view)) await loadView(view, true);
@@ -1205,7 +1280,7 @@
         <div class="job-sched">Next: ${nextHtml}</div>
         <div class="job-stats">
           <div class="job-stat"><p class="stat-label">Runs</p><p class="stat-value">${runsHtml}</p></div>
-          <div class="job-stat"><p class="stat-label">Last</p><p class="stat-value">${lastHtml}</p></div>
+          <div class="job-stat"><p class="stat-label">Today</p><p class="stat-value"><b class="h-likes pos">+${fmt(j.today_likes || 0)}</b></p><p class="stat-sub">${j.last_run ? `last run ${lastHtml}` : "no runs yet"}</p></div>
           <div class="job-stat"><p class="stat-label">Total likes</p><p class="stat-value">${totalHtml}</p>${totalSub}</div>
         </div>
         ${j.note ? `<p class="note small">${esc(j.note)}</p>` : ""}
@@ -1422,6 +1497,25 @@
       ? `page ${hist.page} / ${pages} · ${fmt(hist.total)} records` : "0 records";
     $("histPrev").disabled = hist.page <= 1;
     $("histNext").disabled = hist.page >= pages;
+    renderHistTop();
+  }
+
+  // Top 10 accounts (all time, with today's summed total per account).
+  // Independent of the history filters; a stats failure never breaks History.
+  async function renderHistTop() {
+    let stats;
+    try { stats = await api("/api/stats"); } catch (error) { return; }
+    const players = (stats.top_players || []).slice(0, 10);
+    $("histTopEmpty").style.display = players.length ? "none" : "";
+    $("histTopBody").innerHTML = players.map((p, i) => `<tr>
+      <td class="td-num muted">${i + 1}</td>
+      <td><div class="td-player">${avatarHtml(p.uid, p.player, "avatar xs")}<span class="td-player-text"><b data-player-name data-player-uid="${esc(p.uid)}">${esc(p.player || "Unknown")}</b><div class="muted small">${esc(p.uid)}</div></span></div></td>
+      <td><span class="srv-chip">${esc(p.server)}</span></td>
+      <td class="td-num"><b class="h-likes pos">+${fmt(p.today_likes || 0)}</b></td>
+      <td class="td-num"><b class="h-likes pos">+${fmt(p.likes)}</b></td>
+      <td class="td-num">${fmt(p.runs)}</td>
+    </tr>`).join("");
+    hydrateNames($("histTopBody"));
   }
 
   $("historyBody").addEventListener("click", async (e) => {
@@ -1584,10 +1678,13 @@
 
   function renderAnalyticsUids(rows) {
     const term = $("anSearch").value.trim().toLowerCase();
+    // Default view: the Top 10 accounts (rows arrive sorted by all-time
+    // likes, biggest first). Searching searches every account, not just
+    // the top 10, so any UID can still be found.
     const filtered = term ? rows.filter((r) =>
       r.uid.includes(term)
       || (r.player || "").toLowerCase().includes(term)
-      || (r.server || "").toLowerCase().includes(term)) : rows;
+      || (r.server || "").toLowerCase().includes(term)) : rows.slice(0, 10);
     $("anUidEmpty").textContent = rows.length ? "No UID matches your search." : "No likes recorded yet.";
     $("anUidEmpty").style.display = filtered.length ? "none" : "";
     $("anUidBody").innerHTML = filtered.map((r) => `<tr class="an-row" data-uid="${esc(r.uid)}" data-server="${esc(r.server)}" tabindex="0" role="button" title="View ${esc(r.player || r.uid)} history">
@@ -1603,7 +1700,7 @@
     hydrateNames($("anUidBody"));
     const sum = (key) => filtered.reduce((total, row) => total + Number(row[key] || 0), 0);
     $("anUidTotals").innerHTML = filtered.length ? `<tr class="an-totals">
-      <td colspan="3">${term ? "Matching" : "All UIDs"} · ${fmt(filtered.length)}</td>
+      <td colspan="3">${term ? "Matching" : (rows.length > 10 ? "Top 10 UIDs" : "All UIDs")} · ${fmt(filtered.length)}</td>
       <td class="td-num">${fmt(sum("today"))}</td>
       <td class="td-num">${fmt(sum("week"))}</td>
       <td class="td-num">${fmt(sum("period15"))}</td>

@@ -87,8 +87,11 @@ def query_history(limit=25, offset=0, q="", server="", source="", days=0):
         where.append("source = %s")
         args.append(source)
     if days and days > 0:
+        # Calendar days in PKT, not a rolling window: 1 = today since
+        # 12:00 AM PKT, 7 = today plus the 6 days before it, and so on.
+        start = _day_start(datetime.now(PK_TZ).date() - timedelta(days=int(days) - 1))
         where.append("ts >= %s")
-        args.append(time.time() - days * 86400)
+        args.append(start.timestamp())
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     result = query(
         f"""WITH filtered AS (
@@ -112,9 +115,11 @@ def delete_history(history_id=None):
 
 
 def history_stats():
-    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    week_ago = time.time() - 7 * 86400
-    first_day = datetime.fromtimestamp(week_ago).replace(hour=0, minute=0, second=0, microsecond=0)
+    # "Today" is the PKT calendar day (resets 12:00 AM PKT). The server
+    # itself runs on UTC, so a naive local midnight was 5 AM PKT.
+    midnight = datetime.now(PK_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    first_day = midnight - timedelta(days=7)
+    week_ago = first_day.timestamp()
     windows = []
     day = first_day
     while day <= midnight:
@@ -149,9 +154,10 @@ def history_stats():
             ), players AS (
                 SELECT uid, server,
                        COALESCE((array_agg(player ORDER BY ts DESC, id DESC))[1], '?') AS player,
-                       COUNT(*) AS runs, COALESCE(SUM(given), 0) AS likes
+                       COUNT(*) AS runs, COALESCE(SUM(given), 0) AS likes,
+                       COALESCE(SUM(given) FILTER (WHERE ok = 1 AND ts >= %s), 0) AS today_likes
                 FROM tsun_controller.history GROUP BY uid, server
-                ORDER BY likes DESC, uid, server LIMIT 5
+                ORDER BY likes DESC, uid, server LIMIT 10
             )
             SELECT jsonb_build_object(
                 'total', totals.total, 'total_likes', totals.total_likes,
@@ -166,7 +172,7 @@ def history_stats():
                 'last', (SELECT to_jsonb(h) FROM tsun_controller.history h
                          ORDER BY ts DESC, id DESC LIMIT 1)
             ) AS stats FROM totals""",
-        (midnight.timestamp(), week_ago, Json(windows)), fetch="one",
+        (midnight.timestamp(), week_ago, Json(windows), midnight.timestamp()), fetch="one",
     )
     return result["stats"]
 
@@ -687,11 +693,15 @@ def list_jobs():
     # UID — manual or scheduled), so the dashboard can show the live
     # Before → After progress per job. It refreshes by itself after every
     # successful run, because execute_like records history on each run.
+    today_start = datetime.now(PK_TZ).replace(
+        hour=0, minute=0, second=0, microsecond=0).timestamp()
     return query(
         """SELECT j.*,
                   latest.likes_before AS last_likes_before,
                   latest.likes_after AS last_likes_after,
-                  latest.ts AS last_likes_at
+                  latest.ts AS last_likes_at,
+                  COALESCE(today.today_likes, 0) AS today_likes,
+                  COALESCE(today.today_runs, 0) AS today_runs
            FROM tsun_controller.jobs j
            LEFT JOIN LATERAL (
                SELECT h.likes_before, h.likes_after, h.ts
@@ -700,8 +710,13 @@ def list_jobs():
                ORDER BY h.ts DESC, h.id DESC
                LIMIT 1
            ) latest ON TRUE
+           LEFT JOIN LATERAL (
+               SELECT COALESCE(SUM(h.given), 0) AS today_likes, COUNT(*) AS today_runs
+               FROM tsun_controller.history h
+               WHERE h.uid = j.uid AND h.server = j.server AND h.ok = 1 AND h.ts >= %s
+           ) today ON TRUE
            ORDER BY j.enabled DESC, j.next_run ASC NULLS FIRST, j.id""",
-        fetch="all",
+        (today_start,), fetch="all",
     )
 
 

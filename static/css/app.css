@@ -279,6 +279,9 @@ footer{
   flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;
   font-size:16px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;
 }
+/* one outline only: the wrap draws the focus ring — the input inside it
+   must not draw a second one (the global :focus-visible rule did both) */
+.input-wrap input:focus-visible{box-shadow:none;border-radius:0}
 #uid{font-size:18px;font-family:var(--mono);letter-spacing:.02em}
 .input-wrap input::placeholder{color:var(--subtle);font-weight:500}
 .input-wrap.small{height:38px}
@@ -327,6 +330,7 @@ footer{
 .pager .cs{width:auto}
 .pager .cs-btn{height:32px}
 .head-actions .cs{width:auto}
+.card:has(.cs-pop:not([hidden])),.view-head:has(.cs-pop:not([hidden])),.head-actions:has(.cs-pop:not([hidden])),.filters:has(.cs-pop:not([hidden])),.pager:has(.cs-pop:not([hidden])){position:relative;z-index:60}
 .cs-pop{
   position:absolute;left:0;top:calc(100% + 6px);z-index:90;min-width:100%;
   max-height:264px;overflow:auto;padding:5px;border-radius:14px;
@@ -821,3 +825,18 @@ footer{
 :root[data-theme="mono"] .loglist li.error .log-msg{color:#ffffff;font-weight:700}
 :root[data-theme="mono"] .loglist li.info .log-msg{color:#d6d6d6}
 :root[data-theme="mono"] .log-head .dot-live{background:#ffffff}
+
+/* ---------- skeleton loading (mirrors each view's loaded layout) ---------- */
+.skl{position:relative;overflow:hidden;background:var(--fill);border-radius:8px;flex:none}
+.skl::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 25%,rgba(255,255,255,.55) 50%,transparent 75%);transform:translateX(-100%);animation:skl-sweep 1.25s ease-in-out infinite}
+@keyframes skl-sweep{to{transform:translateX(100%)}}
+.skl-line{height:12px}
+.skl-num{height:30px;width:55%;margin:10px 0 8px}
+.skl-avatar{width:38px;height:38px;border-radius:50%}
+.skl-row{display:flex;align-items:center;gap:12px;padding:10px 2px;min-height:52px}
+.skl-grow{flex:1;display:flex;flex-direction:column;gap:7px;min-width:0}
+.skl-view{display:flex;flex-direction:column;gap:18px}
+.skl-chart{height:188px;border-radius:var(--r-sm);margin-top:12px}
+.skl-meter{height:14px;border-radius:99px;margin:14px 0 10px}
+.view.skl-active>*:not(.view-head):not(.skl-view){display:none!important}
+@media (prefers-reduced-motion:reduce){.skl::after{animation:none}}
