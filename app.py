@@ -62,7 +62,7 @@ LIKE_API_TIMEOUT = 45
 # More than this many likes from the external API means we do not use our accounts.
 LIKE_API_SKIP_THRESHOLD = 210
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side

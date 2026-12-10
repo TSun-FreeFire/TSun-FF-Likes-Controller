@@ -83,6 +83,11 @@ Instead of juggling scripts, account files and manual runs, everything lives in 
 - Full run history — search, export and clean up old records
 - System logs, cache reset and quota reset built into the panel
 
+### MCP Server — control it from any AI agent
+- Built-in [MCP server](mcp-server/README.md) (`mcp-server/`) with 23 tools: status, stats, history, analytics, send likes, full cron-job management and more
+- Works with ChatGPT, Claude, Muse, Cursor, Muse — over stdio locally or streamable HTTP remotely
+- Login is the website's own username + password (HTTP Basic Auth remotely); no separate credentials or database access
+
 ---
 <div align="center">
 
