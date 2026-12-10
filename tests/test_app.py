@@ -389,3 +389,33 @@ class TestPlayerInfo(unittest.TestCase):
             result = app._players_info(["11111", "11111", "22222"])
         assert set(result) == {"11111", "22222"}
         assert g.call_count == 2
+
+    def test_player_lookup_uid_range_when_provider_configured(self):
+        # The Banner identity provider resolves 8-12 digit UIDs only.
+        # Outside that range the lookup must error actionably instead
+        # of returning a fallback record as if it succeeded — while
+        # likes/jobs keep accepting the broader 5-15 digit range.
+        for uid in ("1234567", "1234567890123", "12345",
+                    "123456789012345"):
+            error = app._player_uid_error(uid)
+            assert error and "8-12" in error, uid
+        for uid in ("12345678", "123456789012"):  # accepted boundaries
+            assert app._player_uid_error(uid) is None, uid
+        fields, err = app._validate_job_payload(
+            {"uid": "12345", "server": "PK"})
+        assert err is None and fields["uid"] == "12345"
+
+    def test_player_lookup_range_only_when_provider_configured(self):
+        with patch.object(app, "PLAYER_API_URL", ""):
+            assert app._player_uid_error("12345") is None
+
+    def test_job_patch_preserve_name(self):
+        # Dashboard behavior unchanged: UID change auto-names.
+        assert app._should_auto_name({"uid": "87654321"}, {}) is True
+        # Patch clients can keep a custom label on a target-only update.
+        assert app._should_auto_name(
+            {"uid": "87654321"}, {"preserve_name": True}) is False
+        # An explicit name always wins; no UID change never auto-names.
+        assert app._should_auto_name(
+            {"uid": "87654321", "name": "Custom"}, {}) is False
+        assert app._should_auto_name({"enabled": 0}, {}) is False
