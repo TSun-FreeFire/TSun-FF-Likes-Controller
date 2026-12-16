@@ -25,7 +25,7 @@
 
 **All-in-one dashboard to manage Free Fire accounts, UIDs, likes and daily jobs — schedule deliveries, track progress, and control everything from one panel.**
 
-Built by **TSun Studio** · Free Fire **OB55** · Version **3.3.1**
+Built by **TSun Studio** · Free Fire **OB55** · Version **3.4.1**
 
 </div>
 
@@ -84,6 +84,11 @@ Instead of juggling scripts, account files and manual runs, everything lives in 
 - Daily, weekly and period analytics with totals per UID and per job
 - Full run history — search, export and clean up old records
 - System logs, cache reset and quota reset built into the panel
+
+### MCP Server — control it from an AI agent
+- Built-in [MCP server](mcp-server/README.md) (`mcp-server/`) with 23 tools: status, stats, history, analytics, send likes, full cron-job management and more
+- Works with Claude, Muse, Cursor, Muse and other MCP clients that can send an `Authorization` header or run a local stdio server — over stdio locally or streamable HTTP remotely (ChatGPT's native connector cannot send the required header yet, so it is not supported)
+- Login is the website's own username + password (HTTP Basic Auth remotely, with failed-attempt throttling); no separate credentials or database access, and state-erasing tools stay disabled unless the operator opts in
 
 ---
 <div align="center">

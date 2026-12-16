@@ -1,0 +1,7 @@
+# MCP server only — the controller itself does not need these.
+# Pinned together: mcp 1.23.x imports pydantic internals that changed
+# in pydantic 2.12, so keep pydantic below it.
+mcp==1.23.3
+pydantic>=2.7,<2.12
+requests==2.31.0
+uvicorn>=0.30
