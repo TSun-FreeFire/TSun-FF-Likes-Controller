@@ -13,7 +13,8 @@
 <title>Sign in · TSun Controller</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/pwa/apple-touch-icon.png">
-<link rel="icon" type="image/svg+xml" href="/pwa/tsun-ff-logo.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="/pwa/favicon.png">
+<link rel="icon" href="/pwa/favicon.ico" sizes="any">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
@@ -55,10 +56,10 @@
   }
   .logo {
     display: grid; place-items: center; width: 60px; height: 60px; margin: 0 auto 18px;
-    border-radius: 50%; background: rgba(255,255,255,.9);
-    box-shadow: 0 10px 22px rgba(244,114,138,.28), inset 0 0 0 1px rgba(255,255,255,.8);
+    border-radius: 16px; background: transparent; overflow: hidden;
+    box-shadow: 0 10px 22px rgba(225,6,20,.30);
   }
-  .logo img { display: block; height: 34px; width: auto; }
+  .logo img { display: block; width: 60px; height: 60px; border-radius: 16px; }
   .eyebrow {
     margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--accent);
     letter-spacing: .14em; text-transform: uppercase;
@@ -106,7 +107,6 @@
   :root[data-theme="mono"] body::before, :root[data-theme="mono"] body::after { display:none; }
   :root[data-theme="mono"] input { border-color:rgba(28,28,28,.45); background:#fff; }
   :root[data-theme="mono"] .card { background:#fff; border-color:rgba(28,28,28,.4); box-shadow:6px 6px 0 rgba(28,28,28,.9); }
-  :root[data-theme="mono"] .logo { background:#1c1c1c; }
   :root[data-theme="mono"] button { background:#1c1c1c; box-shadow:3px 3px 0 rgba(28,28,28,.9); }
   :root[data-theme="mono"] button:hover { background:#000; }
   :root[data-theme="mono"] .error { color:#1c1c1c; background:rgba(28,28,28,.07); border-color:rgba(28,28,28,.3); }
@@ -115,7 +115,7 @@
 <body>
   <form class="card" method="post" action="/login" autocomplete="on">
     <div class="logo" aria-hidden="true">
-      <img src="/pwa/tsun-ff-logo.svg" alt="" width="28" height="36">
+      <img src="/pwa/tsun-logo.png" alt="" width="60" height="60">
     </div>
     <p class="eyebrow">TSun workspace</p>
     <h1>Sign in</h1>

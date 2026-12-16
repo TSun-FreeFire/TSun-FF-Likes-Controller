@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/tsun-logo-source.png" alt="TSun Controller logo" width="160" />
+
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0a0a0a&height=220&section=header&text=TSun%20FF%20Likes%20Controller&fontSize=52&fontColor=ff2d2d&animation=fadeIn&fontAlignY=38&desc=All%20in%20one%20dashboard%20to%20manage%20Free%20Fire%20Likes&descAlignY=58&descSize=17&descAlign=center" alt="TSun FF Likes Controller Banner" />
 
 <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=20&pause=1000&color=FF2D2D&center=true&vCenter=true&width=560&lines=Free+Fire+Like+Manager+%7C+OB55;Guest+accounts+%2B+external+like+service;Flask+%7C+Supabase+%7C;Built+by+TSun+Studio" alt="Typing animation" />
@@ -23,7 +25,7 @@
 
 **All-in-one dashboard to manage Free Fire accounts, UIDs, likes and daily jobs — schedule deliveries, track progress, and control everything from one panel.**
 
-Built by **TSun Studio** · Free Fire **OB55** · Version **3.0.0**
+Built by **TSun Studio** · Free Fire **OB55** · Version **3.3.1**
 
 </div>
 

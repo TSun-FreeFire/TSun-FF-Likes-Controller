@@ -1,10 +1,11 @@
 /* TSun Controller service worker: caches the shell assets, never the data. */
-const VERSION = "tsun-v12";
+const VERSION = "tsun-v14";
 const OFFLINE_URL = "/pwa/offline.html";
 const PRECACHE = [
   OFFLINE_URL,
   "/manifest.webmanifest",
-  "/pwa/tsun-ff-logo.svg",
+  "/pwa/tsun-logo.png",
+  "/pwa/favicon.png",
   "/pwa/icon-192.png",
   "/pwa/icon-512.png",
 ];

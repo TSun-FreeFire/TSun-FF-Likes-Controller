@@ -29,12 +29,12 @@
     box-shadow:0 24px 48px rgba(146,110,160,.20), inset 0 1px 0 rgba(255,255,255,.7);
   }
   .logo {
-    width:60px; height:60px; margin:0 auto 18px; border-radius:50%;
-    background:rgba(255,255,255,.9);
+    width:60px; height:60px; margin:0 auto 18px; border-radius:16px;
+    background:transparent; overflow:hidden;
     display:grid; place-items:center;
-    box-shadow:0 10px 22px rgba(244,114,138,.28), inset 0 0 0 1px rgba(255,255,255,.8);
+    box-shadow:0 10px 22px rgba(225,6,20,.30);
   }
-  .logo img { height:34px; width:auto; display:block; }
+  .logo img { width:60px; height:60px; border-radius:16px; display:block; }
   h1 { font-size:21px; font-weight:800; letter-spacing:-.02em; margin:0 0 8px; }
   p { color:var(--muted); margin:0 0 22px; }
   button {
@@ -51,7 +51,7 @@
 <body>
 <main>
   <div class="logo" aria-hidden="true">
-    <img src="/pwa/tsun-ff-logo.svg" alt="">
+    <img src="/pwa/tsun-logo.png" alt="">
   </div>
   <h1>You're offline</h1>
   <p>TSun Controller needs a connection to reach the server and show live data.</p>
