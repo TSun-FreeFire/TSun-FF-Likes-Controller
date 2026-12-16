@@ -62,7 +62,7 @@ LIKE_API_TIMEOUT = 45
 # More than this many likes from the external API means we do not use our accounts.
 LIKE_API_SKIP_THRESHOLD = 210
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side
@@ -1254,6 +1254,30 @@ _REFRESH_BUSY = False
 _REFRESH_BUSY_LOCK = threading.Lock()
 _DAILY_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 _UID_RE = re.compile(r"^\d{5,15}$")
+# The configured player identity (Banner) provider only resolves
+# 8-12 digit UIDs. Likes and jobs keep the broader 5-15 digit range.
+_PLAYER_UID_RE = re.compile(r"^\d{8,12}$")
+
+
+def _player_uid_error(uid):
+    """Error message if a player-identity lookup cannot resolve this
+    UID, else None. Only applies when the identity provider is
+    configured; without one the fallback record is all there is."""
+    if PLAYER_API_URL and not _PLAYER_UID_RE.match(str(uid).strip()):
+        return ("Player lookup only supports 8-12 digit UIDs (the "
+                "identity provider cannot resolve this UID). Likes and "
+                "jobs still accept 5-15 digit UIDs.")
+    return None
+
+
+def _should_auto_name(fields, data):
+    """Whether a job PATCH should auto-name from the new UID's player
+    name. Dashboard behavior is unchanged (auto-name on UID change);
+    API clients with patch semantics pass preserve_name=true to keep
+    an existing custom label on a target-only update."""
+    if "uid" not in fields or fields.get("name"):
+        return False
+    return not (isinstance(data, dict) and data.get("preserve_name"))
 
 
 def count_accounts(filename):
@@ -1458,6 +1482,10 @@ def api_jobs():
 def api_player(uid):
     if not _UID_RE.match(uid):
         return jsonify({"error": "uid must be 5-15 digits"}), 400
+    error = _player_uid_error(uid)
+    if error:
+        # Do not return a fallback record as if the lookup succeeded.
+        return jsonify({"error": error}), 400
     return jsonify(_player_info(uid))
 
 
@@ -1557,7 +1585,7 @@ def api_jobs_update(job_id):
     fields, err = _validate_job_payload(data, partial=True)
     if err:
         return err
-    if "uid" in fields and not fields.get("name"):
+    if _should_auto_name(fields, data):
         fields["name"] = _player_info(fields["uid"]).get("name") or f"UID {fields['uid']}"
     job = store.update_job(job_id, **fields)
     job_engine.log_event(f"job #{job_id} updated", "ok")
