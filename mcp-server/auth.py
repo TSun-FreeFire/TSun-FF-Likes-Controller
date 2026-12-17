@@ -33,12 +33,32 @@ def parse_basic_auth(header_value):
     return username, password
 
 
-def credentials_valid(header_value, expected_username, expected_password):
+def token_valid(header_value, api_token):
+    """Constant-time check of a Bearer API token header.
+
+    Returns False when no token is configured: bearer auth is opt-in
+    via MCP_API_TOKEN and never replaces the owner login by accident.
+    """
+    if not api_token or not header_value:
+        return False
+    scheme, _, token = header_value.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return False
+    return hmac.compare_digest(token.strip().encode(), api_token.encode())
+
+
+def credentials_valid(header_value, expected_username, expected_password,
+                      api_token=None):
     """Constant-time check of a Basic Auth header against the owner login.
 
     Returns False (never raises) for missing/malformed headers and when
-    the expected credentials are not configured.
+    the expected credentials are not configured. When ``api_token`` is
+    configured, a matching ``Authorization: Bearer <token>`` header is
+    accepted as an alternative to the owner login (for agents and
+    connector systems that cannot send Basic Auth).
     """
+    if token_valid(header_value, api_token):
+        return True
     if not expected_username or not expected_password:
         return False
     parsed = parse_basic_auth(header_value)
@@ -126,13 +146,14 @@ class BasicAuthMiddleware:
     failed attempts throttled per client identity."""
 
     def __init__(self, app, username, secret, protected_prefix,
-                 limiter=None, trust_proxy=False):
+                 limiter=None, trust_proxy=False, api_token=None):
         self.app = app
         self.username = username
         self._secret = secret
         self.protected_prefix = protected_prefix
         self.limiter = limiter if limiter is not None else FailedAttemptLimiter()
         self.trust_proxy = trust_proxy
+        self._api_token = api_token
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"].startswith(
@@ -148,12 +169,14 @@ class BasicAuthMiddleware:
             headers = {k.decode("latin-1").lower(): v.decode("latin-1")
                        for k, v in scope.get("headers", [])}
             if not credentials_valid(headers.get("authorization"),
-                                     self.username, self._secret):
+                                     self.username, self._secret,
+                                     api_token=self._api_token):
                 self.limiter.record_failure(identity)
                 await self._reject(
                     send, 401,
                     "Unauthorized: send the website username and "
-                    "password as HTTP Basic Auth.",
+                    "password as HTTP Basic Auth, or the API token "
+                    "as a Bearer header.",
                     {"WWW-Authenticate": 'Basic realm="TSun Controller MCP"'})
                 return
             self.limiter.record_success(identity)

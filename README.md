@@ -25,7 +25,7 @@
 
 **All-in-one dashboard to manage Free Fire accounts, UIDs, likes and daily jobs — schedule deliveries, track progress, and control everything from one panel.**
 
-Built by **TSun Studio** · Free Fire **OB55** · Version **3.4.1**
+Built by **TSun Studio** · Free Fire **OB55** · Version **3.4.2**
 
 </div>
 

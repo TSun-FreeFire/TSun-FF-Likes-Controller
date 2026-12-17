@@ -42,6 +42,21 @@ class TestBasicAuth(unittest.TestCase):
                        "Basic " + base64.b64encode(b"nocolon").decode()):
             assert not auth.credentials_valid(header, "owner", "s3cret-pass")
 
+    def test_bearer_token_accepted_only_when_configured(self):
+        token = "t" * 40
+        assert auth.credentials_valid(f"Bearer {token}", "owner",
+                                      "s3cret-pass", api_token=token)
+        assert not auth.credentials_valid(f"Bearer {token}", "owner",
+                                          "s3cret-pass")
+        assert not auth.credentials_valid("Bearer wrong", "owner",
+                                          "s3cret-pass", api_token=token)
+        assert not auth.credentials_valid("Bearer", "owner",
+                                          "s3cret-pass", api_token=token)
+        # Basic still works alongside the token.
+        assert auth.credentials_valid(_basic("owner", "s3cret-pass"),
+                                      "owner", "s3cret-pass",
+                                      api_token=token)
+
     def test_unconfigured_expected_credentials_never_pass(self):
         assert not auth.credentials_valid(_basic("owner", ""), "owner", "")
         assert not auth.credentials_valid(_basic("", "x"), "", "x")
