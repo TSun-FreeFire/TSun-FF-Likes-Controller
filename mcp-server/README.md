@@ -177,6 +177,7 @@ TSUN_CONTROLLER_URL=http://127.0.0.1:20347 \
 TSUN_PUBLIC_URL=https://likes.tsunstudio.cyou \
 MCP_ALLOWED_HOSTS=mcp.tsunstudio.cyou \
 MCP_TRUST_PROXY=1 \
+MCP_API_TOKEN="$(openssl rand -hex 32)" \
 pm2 start mcp-server/server.py --name tsun-likes-mcp \
   --interpreter mcp-server/.venv/bin/python -- --http
 pm2 save
@@ -185,6 +186,17 @@ pm2 save
 (If the controller forces Secure cookies, replace the loopback
 `TSUN_CONTROLLER_URL` with `https://likes.tsunstudio.cyou` as noted
 above.)
+
+`MCP_API_TOKEN` is optional. When set (32+ characters; the server
+refuses to start with a shorter one), agents may authenticate with
+`Authorization: Bearer <token>` instead of the owner username/password
+— for connector systems that register an API key rather than a login
+(for example Muse under Settings > Connectors). Generate it once,
+store it in the server's environment file with owner-only permissions,
+and enter the same value in the connector's secure key entry. The
+bridge still needs `OWNER_USERNAME`/`OWNER_PASSWORD` either way: the
+token only opens the MCP gate, the bridge itself logs in to the
+controller with the owner credentials.
 
 Expose it on its own subdomain (recommended — no path-prefix
 rewriting):
@@ -226,6 +238,11 @@ Connect from agents:
   http_headers = { Authorization = "Basic <base64(username:password)>" }
   ```
 
+- **Muse (Settings > Connectors):** register the server as an
+  API-key connector for host `likes.tsunstudio.cyou` (or your MCP
+  subdomain) with the key sent as a Bearer header, and enter the
+  `MCP_API_TOKEN` value in the secure key entry. It then appears
+  under Settings > Connectors > Connected.
 - **ChatGPT:** not supported yet (see the note at the top) — its
   native connector cannot send this header.
 
