@@ -105,6 +105,7 @@ Environment:
 | `MCP_ALLOWED_HOSTS` | — | Public hostname(s) Nginx forwards, e.g. `mcp.tsunstudio.cyou` |
 | `MCP_TRUST_PROXY` | off | `1` only behind a proxy that overwrites `X-Forwarded-For` |
 | `MCP_ALLOW_DESTRUCTIVE` | off | `1` enables the state-erasing tools |
+| `MCP_API_TOKEN` | unset | Optional Bearer API token (32+ chars) accepted instead of Basic Auth, for connector systems that cannot send a username/password |
 
 Two URL notes:
 

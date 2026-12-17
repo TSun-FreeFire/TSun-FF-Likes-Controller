@@ -95,6 +95,7 @@ MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
 MCP_PORT = int(os.getenv("MCP_PORT", "20348"))
 MCP_PATH = os.getenv("MCP_PATH", "/mcp")
 TRUST_PROXY = os.getenv("MCP_TRUST_PROXY", "").strip() in ("1", "true", "yes")
+API_TOKEN = (os.getenv("MCP_API_TOKEN") or "").strip() or None
 ALLOW_DESTRUCTIVE = os.getenv(
     "MCP_ALLOW_DESTRUCTIVE", "").strip().lower() in ("1", "true", "yes")
 
@@ -460,9 +461,15 @@ def main():
         sys.exit(2)
     if args.http:
         import uvicorn
+        if API_TOKEN and len(API_TOKEN) < 32:
+            print("MCP_API_TOKEN is set but shorter than 32 characters: "
+                  "refusing to start with a weak API token.",
+                  file=sys.stderr)
+            sys.exit(2)
         app = BasicAuthMiddleware(mcp.streamable_http_app(),
                                   USERNAME, OWNER_SECRET, MCP_PATH,
-                                  trust_proxy=TRUST_PROXY)
+                                  trust_proxy=TRUST_PROXY,
+                                  api_token=API_TOKEN)
         uvicorn.run(app, host=MCP_HOST, port=MCP_PORT)
     else:
         mcp.run(transport="stdio")
