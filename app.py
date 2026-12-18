@@ -1,5 +1,6 @@
 from flask import Flask, Response, request, jsonify, send_from_directory, render_template, Blueprint, session, redirect, url_for
 import asyncio
+import base64
 import hmac
 import secrets
 from Crypto.Cipher import AES
@@ -62,7 +63,7 @@ LIKE_API_TIMEOUT = 45
 # More than this many likes from the external API means we do not use our accounts.
 LIKE_API_SKIP_THRESHOLD = 210
 
-APP_VERSION = "3.4.2"
+APP_VERSION = "3.4.3"
 VALID_SERVERS = ["PK", "IND", "BR", "US", "SAC", "NA", "BD", "RU"]
 
 # Public player identity service (name / avatar / banner). Resolved server-side
@@ -80,6 +81,14 @@ _PLAYER_INFO_LOCK = threading.Lock()
 FF_API_IND = os.getenv("FF_API_IND", "").rstrip("/")
 FF_API_US = os.getenv("FF_API_US", "").rstrip("/")
 FF_API_DEFAULT = os.getenv("FF_API_DEFAULT", "").rstrip("/")
+
+
+# OB56 rotated the game-API payload AES key/IV and ReleaseVersion. The old
+# OB55 values now get HTTP 503/500 from LikeProfile/GetPlayerPersonalShow,
+# which made local accounts send 0 likes. Env-overridable for the next rotation.
+FF_RELEASE_VERSION = os.getenv("FF_RELEASE_VERSION", "OB56")
+FF_AES_KEY = base64.b64decode(os.getenv("FF_AES_KEY_B64", "ND4hP0RNRio0VSs6VCQuNA=="))
+FF_AES_IV = base64.b64decode(os.getenv("FF_AES_IV_B64", "dHJ1MSplTiF0SUMuYn1qfg=="))
 
 
 def _ff_base(server_name):
@@ -431,7 +440,7 @@ def home():
     return jsonify({
         "status": "Online",
         "developer": "TSun Studio",
-        "message": "Free Fire Like API (OB55)",
+        "message": f"Free Fire Like API ({FF_RELEASE_VERSION})",
         "instructions": {
             "required_parameters": {
                 "uid": "Player Target UID (e.g. 123456789)",
@@ -586,6 +595,8 @@ def fetch_token(uid, password):
         for marker in ("rate limit", "ratelimit", "rate-limit", "too many", "throttl", "quota", "limit reached")
     ):
         return None, "rate_limit"
+    if response.status_code in (401, 403):
+        return None, f"token_api_auth_http_{response.status_code}"
     if "invalid" in error or "incorrect" in error or "wrong password" in error:
         return None, "invalid_credentials"
     if response.status_code != 200:
@@ -753,9 +764,7 @@ def start_token_worker():
     threading.Thread(target=_token_worker, daemon=True).start()
 
 def encrypt_message(plaintext):
-    key = b'Yg&tc%DEuh6%Zc^8'
-    iv = b'6oyZDr22E3ychjM%'
-    cipher = AES.new(key, AES.MODE_CBC, iv)
+    cipher = AES.new(FF_AES_KEY, AES.MODE_CBC, FF_AES_IV)
     padded_message = pad(plaintext, AES.block_size)
     return binascii.hexlify(cipher.encrypt(padded_message)).decode('utf-8')
 
@@ -766,7 +775,7 @@ def create_protobuf_message(user_id, region):
     return message.SerializeToString()
 
 async def send_like(session, encrypted_uid, token, url):
-    """Send like with proper timeout (OB55)"""
+    """Send like with proper timeout (OB56)"""
     try:
         edata = bytes.fromhex(encrypted_uid)
         headers = {
@@ -774,7 +783,7 @@ async def send_like(session, encrypted_uid, token, url):
             'Authorization': f"Bearer {token}",
             'Content-Type': "application/x-www-form-urlencoded",
             'X-GA': "v1 1",
-            'ReleaseVersion': "OB55"
+            'ReleaseVersion': FF_RELEASE_VERSION
         }
         
         async with session.post(url, data=edata, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as response:
@@ -830,7 +839,7 @@ async def send_all_likes(target_uid, server_name, url):
     
     semaphore = asyncio.Semaphore(10)
     
-    connector = aiohttp.TCPConnector(limit=60, ssl=False)
+    connector = aiohttp.TCPConnector(limit=60)
     async with aiohttp.ClientSession(connector=connector) as session:
         tasks = []
         for acc in fresh_accounts[:2000]:
@@ -872,7 +881,7 @@ def decode_protobuf(binary):
         return None
 
 def get_player_info(encrypted_uid, server_name, token):
-    """Get player info with proper URL for each server (OB55)"""
+    """Get player info with proper URL for each server (OB56)"""
     url = _ff_base(server_name) + "/GetPlayerPersonalShow"
 
     edata = bytes.fromhex(encrypted_uid)
@@ -881,13 +890,19 @@ def get_player_info(encrypted_uid, server_name, token):
         'Authorization': f"Bearer {token}",
         'Content-Type': "application/x-www-form-urlencoded",
         'X-GA': "v1 1",
-        'ReleaseVersion': "OB55"
+        'ReleaseVersion': FF_RELEASE_VERSION
     }
 
     try:
-        response = requests.post(url, data=edata, headers=headers, verify=False, timeout=10)
+        response = requests.post(url, data=edata, headers=headers, timeout=10)
+        if response.status_code != 200:
+            print(f"⚠️ GetPlayerPersonalShow HTTP {response.status_code} "
+                  f"({len(response.content)} bytes) for server {server_name}")
+            return None
         return decode_protobuf(response.content)
-    except Exception:
+    except Exception as exc:
+        print(f"⚠️ GetPlayerPersonalShow failed for server {server_name}: "
+              f"{type(exc).__name__}")
         return None
 
 def like_url_for(server_name):
