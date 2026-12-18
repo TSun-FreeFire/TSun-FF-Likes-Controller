@@ -419,3 +419,36 @@ class TestPlayerInfo(unittest.TestCase):
         assert app._should_auto_name(
             {"uid": "87654321", "name": "Custom"}, {}) is False
         assert app._should_auto_name({"enabled": 0}, {}) is False
+
+
+class TestOb56LocalLikes(unittest.TestCase):
+    """OB56 rotated the game-API AES key/IV and ReleaseVersion; the old
+    OB55 values made GetPlayerPersonalShow return 503/500, so local
+    accounts sent 0 likes ("Invalid UID or server")."""
+
+    def test_release_version_is_ob56(self):
+        assert app.FF_RELEASE_VERSION == "OB56"
+
+    def test_encrypt_message_uses_ob56_key(self):
+        import base64
+        assert app.FF_AES_KEY == base64.b64decode("ND4hP0RNRio0VSs6VCQuNA==")
+        assert app.FF_AES_IV == base64.b64decode("dHJ1MSplTiF0SUMuYn1qfg==")
+        assert app.FF_AES_KEY != b'Yg&tc%DEuh6%Zc^8'
+
+    def test_no_ob55_release_header_left(self):
+        source = open(os.path.join(ROOT, "app.py"), encoding="utf-8").read()
+        assert "'ReleaseVersion': \"OB55\"" not in source
+        assert "ssl=False" not in source
+        assert "verify=False" not in source
+
+    def test_token_api_auth_failure_is_not_invalid_credentials(self):
+        class FakeResponse:
+            status_code = 401
+
+            def json(self):
+                return {"error": "Invalid API key."}
+
+        with patch.object(app.requests, "get", return_value=FakeResponse()):
+            token, error = app.fetch_token("12345678", "secret")
+        assert token is None
+        assert error == "token_api_auth_http_401"
